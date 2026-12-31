@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 430" font-family="Segoe UI, Ubuntu, Helvetica, Arial, sans-serif">
+<rect width="960" height="430" rx="14" fill="#1b0846"/>
+<text x="40" y="46" fill="#fff" font-size="22" font-weight="700">The same press, with and without CBF</text>
+<text x="40" y="72" fill="#b9a7ee" font-size="15">The game moves everything 60 times per second, once every 16.7 ms.</text>
+<g stroke="#5b3bb0" stroke-width="2" stroke-dasharray="4 5"><path d="M190 112V385M420 112V385M650 112V385M880 112V385"/></g>
+<g fill="#b9a7ee" font-size="14" text-anchor="middle"><text x="190" y="408">0 ms</text><text x="420" y="408">16.7 ms</text><text x="650" y="408">33.3 ms</text><text x="880" y="408">50 ms</text></g>
+<path d="M489 128V385" stroke="#ffd166" stroke-width="2.5"/><text x="489" y="116" fill="#ffd166" font-size="15" font-weight="700" text-anchor="middle">you press here (21.7 ms)</text>
+<text x="40" y="188" fill="#fff" font-size="17" font-weight="700">Normal</text><text x="40" y="209" fill="#b9a7ee" font-size="13">waits for the</text><text x="40" y="225" fill="#b9a7ee" font-size="13">next step</text>
+<rect x="190" y="165" width="460" height="58" fill="#3a2280"/><rect x="650" y="165" width="230" height="58" fill="#8b52f5"/><path d="M420 165V223M650 165V223" stroke="#1b0846" stroke-width="3"/>
+<path d="M489 194H640" stroke="#ff5c7a" stroke-width="3"/><path d="M640 187l11 7-11 7z" fill="#ff5c7a"/><text x="568" y="184" fill="#ff9db0" font-size="14" text-anchor="middle">11.7 ms late</text><text x="765" y="200" fill="#fff" font-size="16" font-weight="700" text-anchor="middle">jump</text>
+<text x="40" y="312" fill="#3fe58f" font-size="17" font-weight="700">CBF</text><text x="40" y="333" fill="#b9a7ee" font-size="13">splits the step</text><text x="40" y="349" fill="#b9a7ee" font-size="13">at your press</text>
+<rect x="190" y="289" width="299" height="58" fill="#3a2280"/><rect x="489" y="289" width="391" height="58" fill="#1fae68"/><path d="M420 289V347M650 289V347" stroke="#1b0846" stroke-width="3"/><path d="M489 283V353" stroke="#ffd166" stroke-width="4"/>
+<text x="765" y="324" fill="#fff" font-size="16" font-weight="700" text-anchor="middle">jump</text>
+</svg>

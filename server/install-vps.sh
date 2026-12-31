@@ -1,0 +1,86 @@
+#!/usr/bin/env bash
+# Installs or updates the ExoCBF server on an Ubuntu or Debian VPS (x86-64). Run as root from the unpacked server folder.
+#   ./install-vps.sh --game /root/Exoracer --domain cbf.example.com     HTTPS through Caddy (recommended)
+#   ./install-vps.sh --game /root/Exoracer                              plain HTTP on port 8787
+# --game is your copy of the Windows version of Exoracer. It is needed for the replays and must be the version the players have.
+# Run it again with a new --game folder after a game update. Data in /var/lib/exo-cbf is kept.
+set -euo pipefail; cd "$(dirname "$(readlink -f "$0")")"
+APP=/opt/exo-cbf DATA=/var/lib/exo-cbf GAME="" DOMAIN="" PORT=8787 U=exocbf
+while [ $# -gt 0 ]; do case "$1" in --game) GAME="${2:?}"; shift;; --domain) DOMAIN="${2:?}"; shift;; --port) PORT="${2:?}"; shift;; *) sed -n '2,8p' "$0"; exit 1;; esac; shift; done
+die() { echo "ERROR: $*" >&2; exit 1; }
+[ "$(id -u)" = 0 ] || die "run this with sudo"
+[ "$(uname -m)" = x86_64 ] || die "the game needs an x86-64 server, this one is $(uname -m)"
+[ -n "$GAME" ] || [ -f $APP/game/Exoracer.exe ] || die "pass your copy of the game with --game FOLDER"
+[ -z "$GAME" ] || { [ -f "$GAME/Exoracer.exe" ] && [ -f "$GAME/GameAssembly.dll" ]; } || die "$GAME is not the Exoracer folder"
+[[ -z "$DOMAIN" || "$DOMAIN" =~ ^[A-Za-z0-9.-]+$ ]] || die "bad domain"
+grep -qw fma /proc/cpuinfo || echo "WARNING: this CPU has no FMA instructions. Physics could differ in the last digit from the players' PCs."
+
+export DEBIAN_FRONTEND=noninteractive; apt-get update -q
+# --no-upgrade: never touch the version of something this server already uses
+apt-get install -y -q --no-upgrade --no-install-recommends wine wine64 xvfb xauth python3 curl ca-certificates $([ -z "$DOMAIN" ] || echo caddy)
+V=$(wine --version 2>/dev/null | sed 's/wine-\([0-9]*\).*/\1/'); [ "${V:-0}" -ge 9 ] || echo "WARNING: Wine ${V:-?} is old. This was tested with Wine 10; Ubuntu 24.04 or newer is recommended."
+
+id $U >/dev/null 2>&1 || useradd --system --home-dir $DATA --shell /usr/sbin/nologin $U
+systemctl stop exo-cbf 2>/dev/null || true
+install -d -m 755 $APP; install -d -m 700 -o $U -g $U $DATA
+if [ -n "$GAME" ] && [ "$(readlink -f "$GAME")" != "$(readlink -f $APP/game 2>/dev/null)" ]; then rm -rf $APP/game.new; cp -r "$GAME" $APP/game.new; rm -rf $APP/game; mv $APP/game.new $APP/game; fi
+install -m 644 cbf_server.py builds.txt $APP/; install -m 644 version.dll $APP/game/version.dll; rm -f $APP/game/cbf.ini $APP/game/cbf_runs.txt
+chown -R root:root $APP; chmod -R u=rwX,go=rX $APP; : > $APP/game/cbf.log; chown $U $APP/game/cbf.log
+if [ -n "$DOMAIN" ]; then HOST=127.0.0.1 PROXY=1 NET=$'# the game engine gets no internet access; players arrive through a proxy on localhost\nIPAddressDeny=any\nIPAddressAllow=localhost'; else HOST=0.0.0.0 PROXY=0 NET=""; fi
+
+cat > /etc/systemd/system/exo-cbf.service <<S
+[Unit]
+Description=ExoCBF server (Exoracer click between frames leaderboard)
+After=network.target
+[Service]
+User=$U
+Environment=CBF_DATA=$DATA CBF_GAME=$APP/game CBF_HOST=$HOST CBF_PORT=$PORT CBF_TRUST_PROXY=$PROXY
+ExecStart=/usr/bin/python3 -u $APP/cbf_server.py serve
+Restart=always
+RestartSec=3
+TimeoutStopSec=30
+MemoryMax=1500M
+TasksMax=400
+# other services on this machine come first
+CPUWeight=30
+Nice=5
+OOMScoreAdjust=600
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=$DATA $APP/game/cbf.log
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+CapabilityBoundingSet=
+$NET
+[Install]
+WantedBy=multi-user.target
+S
+if [ -n "$DOMAIN" ]; then
+  # own file plus one import line, so an existing Caddy setup is left alone
+  install -d /etc/caddy/exo-cbf.d; printf '%s {\n\trequest_body {\n\t\tmax_size 50MB\n\t}\n\treverse_proxy 127.0.0.1:%s\n}\n' "$DOMAIN" "$PORT" > /etc/caddy/exo-cbf.d/site.caddy
+  C=/etc/caddy/Caddyfile; touch $C; N=$(mktemp /etc/caddy/.exocbf.XXXXXX); cat $C > "$N"
+  if grep -q '^:80 {' $C && grep -q 'root \* /usr/share/caddy' $C; then : > "$N"; fi       # only the untouched default page is replaced
+  grep -q 'exo-cbf.d' "$N" || printf '\nimport /etc/caddy/exo-cbf.d/*.caddy\n' >> "$N"
+  if ! caddy validate --config "$N" --adapter caddyfile >/tmp/exocbf-caddy.txt 2>&1; then tail -3 /tmp/exocbf-caddy.txt; rm -f "$N"; die "Caddy does not accept the new configuration. /etc/caddy/Caddyfile was not changed"; fi
+  if ! cmp -s "$N" $C; then [ -e $C.before-exocbf ] || cp -p $C $C.before-exocbf; cat "$N" > $C; fi; rm -f "$N"
+  systemctl enable -q --now caddy; systemctl reload caddy
+fi
+cat > /usr/local/bin/cbf-admin <<S
+#!/bin/sh
+# e.g. cbf-admin runs | players | delete-run ID | ban ID
+exec runuser -u $U -- env CBF_DATA=$DATA CBF_GAME=$APP/game python3 $APP/cbf_server.py "\$@"
+S
+chmod 755 /usr/local/bin/cbf-admin
+systemctl daemon-reload; systemctl enable -q exo-cbf; systemctl restart exo-cbf
+for _ in $(seq 20); do curl -fsS -m 2 "http://127.0.0.1:$PORT/healthz" >/dev/null 2>&1 && break; sleep 0.5; done
+curl -fsS -m 3 "http://127.0.0.1:$PORT/healthz" || { journalctl -u exo-cbf -n 20 --no-pager; die "the server did not start"; }
+echo; echo "Testing the replay engine (the first start takes a little longer)..."
+runuser -u $U -- env -C $DATA CBF_DATA=$DATA CBF_GAME=$APP/game CBF_VALIDATOR_PORT=18788 python3 -c "import sys; sys.path.insert(0,'$APP'); sys.dont_write_bytecode=True; import cbf_server as s; v=s.Validator(); v.start(); v.stop()" || die "the replay engine does not run here, see $DATA/unity.log and $APP/game/cbf.log"
+if [ -n "$DOMAIN" ]; then A="https://$DOMAIN"; else A="http://$(curl -4fsS -m 4 https://api.ipify.org || echo YOUR-VPS-IP):$PORT"; echo "NOTE: plain HTTP. Player accounts and runs travel unencrypted; use --domain for HTTPS."; fi
+command -v ufw >/dev/null && ufw status | grep -q 'Status: active' && echo "NOTE: the firewall is on. Allow the port: ufw allow $([ -n "$DOMAIN" ] && echo '80,443/tcp' || echo "$PORT/tcp")"
+echo; echo "Done. Server address for the mod:  $A"; echo "Logs: journalctl -u exo-cbf -f     Admin: cbf-admin runs"

@@ -1,0 +1,5 @@
+# The game is a different program on Windows, Linux and macOS. One line per game version: SHA-256 of its GameAssembly library on each system.
+# The server replays with the Windows build. It accepts runs from every build on the same line as its own.
+# After a game update add a line (sha256sum GameAssembly.dll / GameAssembly.so / GameAssembly.dylib), copy this file next to cbf_server.py and restart the server.
+# Steam build 27271426, version 2.9.8: windows linux macos
+008cf9902953de84f7c94d5e0b38c860ff8dccba19a01f120616d44b15709961 39eb76e0037eda1445046b4e4f55d1e5a69ed5fb691eff3f21c92036c960199b aaa8543ccb85392e05792196c43ab64f1b5af980237e38a02775997e4f8face9

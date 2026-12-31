@@ -1,0 +1,41 @@
+ExoCBF - click between frames for Exoracer
+==========================================
+
+Exoracer normally looks at your jump button 60 times per second. With this mod a press or release counts at the exact
+moment it happened, inside the frame. Runs made with CBF go to a separate CBF leaderboard, never to the official one.
+
+INSTALL
+  Unpack the whole zip first. Close Exoracer.
+  Windows:  double-click install-windows.bat
+  Linux:    open a terminal in this folder and run   ./install-linux.sh
+            Works with the Linux version of the game and with the Windows version under Proton.
+            It asks whether to turn on precise input. Say yes for the most exact key times.
+  Mac:      open Terminal, type   bash   and a space, drag install-mac.sh into the window, press Enter.
+            NOT TESTED on a real Mac yet: tell the person who gave you this whether it works. To go back, uninstall.
+            Macs with an Apple chip need Apple's Rosetta, the installer offers it. macOS may ask you to allow Terminal
+            to change apps (System Settings > Privacy & Security > App Management).
+  Then start Exoracer from Steam as usual.
+
+USE
+  The first time you reach the main menu, a message shows how to turn CBF on and off.
+  Turn CBF on or off in Settings > Game > "Click between frames (CBF)", or press F8. It takes effect at the next attempt.
+  Finish a level: the run is sent to the CBF server, replayed there, and a message tells you your rank.
+  The leaderboard window has a CBF tab. Season and Global are the normal boards, with or without CBF. The window opens on
+  the CBF tab while CBF is on. The CBF tab has no Friends list, because the CBF server does not know your friends.
+
+GOOD TO KNOW
+  - Races, lobbies and other online modes always use normal input.
+  - CBF runs give no medals and no achievements. Play with CBF off for those.
+  - Gamepads work, but only with the normal 60 per second timing.
+  - Levels that use saved variables can be played, but not ranked.
+  - The CBF server gets your display name, country, equipped skins, the inputs and replay of finished CBF runs, and the
+    level file for community levels.
+  - After a game update the mod may switch itself off until there is a new version. The game then runs normally.
+    After an update on Linux (Linux version) or Mac, Steam may also remove the mod. Run the installer again then.
+  - Settings: cbf.ini in the game folder. Problems: look at cbf.log in the same folder.
+    Mac: both are in the folder Library/Application Support/ExoCBF in your home folder.
+
+UNINSTALL
+  Windows:  open a terminal in this folder and run   install-windows.bat uninstall
+  Linux:    ./install-linux.sh --uninstall
+  Mac:      bash install-mac.sh --uninstall

@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 330" font-family="Segoe UI, Ubuntu, Helvetica, Arial, sans-serif">
+<rect width="960" height="330" rx="14" fill="#1b0846"/>
+<text x="40" y="46" fill="#fff" font-size="22" font-weight="700">Every CBF run is played again before it counts</text>
+<g fill="#3a2280" stroke="#8b52f5" stroke-width="2"><rect x="40" y="90" width="200" height="110" rx="10"/><rect x="300" y="90" width="260" height="110" rx="10"/></g>
+<rect x="640" y="76" width="280" height="68" rx="10" fill="#14502f" stroke="#3fe58f" stroke-width="2"/><rect x="640" y="160" width="280" height="68" rx="10" fill="#571a33" stroke="#ff5c7a" stroke-width="2"/>
+<rect x="40" y="252" width="200" height="50" rx="10" fill="none" stroke="#5b3bb0" stroke-width="2" stroke-dasharray="5 5"/>
+<g text-anchor="middle"><g fill="#fff" font-size="17" font-weight="700"><text x="140" y="124">Your game</text><text x="430" y="124">Your CBF server</text><text x="780" y="105">CBF leaderboard</text><text x="780" y="189">Rejected</text></g>
+<g fill="#cfc2f7" font-size="14"><text x="140" y="150">sends your inputs</text><text x="140" y="170">and your time</text><text x="430" y="150">feeds only the inputs into</text><text x="430" y="170">a real copy of Exoracer</text><text x="780" y="128">same finish, same time</text><text x="780" y="212">no finish, other time, or a copy</text><text x="140" y="282">Official Exoracer servers</text></g></g>
+<g stroke="#b9a7ee" stroke-width="3" fill="none"><path d="M240 145H288"/><path d="M560 130C600 130 595 110 626 110"/><path d="M560 160C600 160 595 194 626 194"/></g><g fill="#b9a7ee"><path d="M288 138l12 7-12 7z"/><path d="M626 103l12 7-12 7z"/><path d="M626 187l12 7-12 7z"/></g>
+<path d="M140 200V250" stroke="#ff5c7a" stroke-width="3" stroke-dasharray="6 5"/><path d="M131 217l18 18M149 217l-18 18" stroke="#ff5c7a" stroke-width="4"/><text x="256" y="282" fill="#ff9db0" font-size="14">CBF runs are never sent here</text>
+</svg>

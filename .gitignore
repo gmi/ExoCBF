@@ -1,0 +1,8 @@
+build/
+build-selftest/
+dist/
+__pycache__/
+build-linux/
+build-linux-selftest/
+build-mac/
+build-mac-selftest/

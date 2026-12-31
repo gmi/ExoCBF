@@ -16,6 +16,7 @@ bool init();                                    // resolve names, patch the per-
 typedef void (*StepFn)(void* game, float dt, bool partial, const MethodInfo* m);
 void tick(StepFn orig, void* game, float dt, bool partial, const MethodInfo* m, const Event* ev, int n, bool& held);
 void recover();
+void touchedFlag(void* character, void* flag, void* collider);   // the game says the level is finished
 bool inTick();                                  // true while a split tick is running
 void scriptsDt(void* game, float& dt);          // called before the game's per-tick scripts run
 struct Off { int time, logicState, logicStateDuration, inputDown, inputHeld, inputReleased, inputEnabled, entities, currentDeltaTime,

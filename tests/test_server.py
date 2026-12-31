@@ -11,8 +11,8 @@ def http_(m, path, body=None, token=None):
 def reg(name): return http_("POST", "/v1/register", json.dumps({"name": name, "country": 5}))[1]["token"]
 part = lambda b: struct.pack("<I", len(b)) + b
 GH = http_("GET", "/healthz")[1]["gameHash"]
-def send(tok, level, ver, ms, ev, rep, lf=b"", rid=None, gh=GH):
-    rid = rid or str(uuid.uuid4()); js = json.dumps(dict(runId=rid, levelId=level, levelVersion=ver, timeMs=ms, gameHash=gh, name="t")).encode()
+def send(tok, level, ver, ms, ev, rep, lf=b"", rid=None, gh=GH, mod="1.4.1"):
+    rid = rid or str(uuid.uuid4()); js = json.dumps(dict(runId=rid, levelId=level, levelVersion=ver, timeMs=ms, gameHash=gh, mod=mod, name="t")).encode()
     s, j = http_("POST", "/v1/runs", b"CBF1" + part(js) + part(ev) + part(rep) + part(lf), tok); t0 = time.time()
     while s == 200 and j["status"] in ("queued", "running") and time.time() - t0 < 40: time.sleep(0.1); s, j = http_("GET", "/v1/runs?runId=" + rid, None, tok)
     return s, j
@@ -48,6 +48,7 @@ expect("events out of order", forged(nudge[::-1]), rej)
 expect("17 inputs in one tick", forged([[100, i * 100 + 1, 1 - i % 2, 0] for i in range(17)]), rej)
 expect("absurd tick count", forged(nudge, ticks=2**31), rej)
 expect("wrong game version", forged(nudge, gh="0" * 64), rej)
+expect("older mod version", forged(nudge, mod="1.4.0"), rej)
 expect("reused run id of another player", send(A, L, V, MS, pack(nudge, T), rep, rid=r["id"]), rej)
 o = rows[1]; oe = open(f"{DATA}/runs/{o['id']}.events", "rb").read(); i = str(uuid.uuid4())
 expect("inputs of a different level", send(A, L, V, MS, oe, head(rep, i), rid=i), rej)

@@ -6,3 +6,4 @@ build-linux/
 build-linux-selftest/
 build-mac/
 build-mac-selftest/
+node_modules/

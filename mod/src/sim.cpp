@@ -61,6 +61,17 @@ static bool patchConstants() {
   return true;
 }
 
+// ---- true finish time --------------------------------------------------------------------------------------------
+// The game notices the flag only at the end of a step and then adds a rough correction that depends on the length of the step. After the
+// step in which a CBF run ends, the path of the last steps is searched for the moment the player first touched the flag. Extra presses
+// at the flag split steps, but do not move that moment.
+struct Pose { float x, y, r; }; struct FlagPose { void* e; Pose p; };
+struct Snap { double t; Pose c; float vx, vy; int flags; FlagPose f[8]; };
+static Snap snaps[64]; static int snapN; static void *finChar, *finFlag, *finCollider, *snapGame; static Il2CppClass* clsFlag; static int oRot, oMainCollider;
+struct Dist { float ax, ay, bx, by, nx, ny, distance; int valid; };
+static void (*distanceFrom)(void*, const float*, float, void*, const float*, float, Dist*);   // Unity's own shape test, at positions of our choice
+static void* (*bodyOf)(void*);
+
 bool init() {
   clsGame = il2::cls("NyanStudio", "Game"); clsCharacter = il2::cls("NyanStudio", "CharacterEntity");
   auto ent = il2::cls("NyanStudio", "Entity"), gis = il2::cls("NyanStudio", "GameInputState"), phys = il2::cls("UnityEngine", "Physics2D");
@@ -76,8 +87,48 @@ bool init() {
   physSimulate = (decltype(physSimulate))miSimulate->methodPointer;
   double base[5] = {0.99, 0.9, 0.5, 0.95, 0.6};
   for (int w = 0; w < 5; w++) { double c = base[w]; for (int b = 15; b >= 0; b--) { c = sqrt(c); roots[w][b] = c; } }
+  clsFlag = il2::cls("NyanStudio", "EndFlagEntity"); oRot = il2::off(ent, "rotation"); oMainCollider = il2::off(clsCharacter, "mainCollider");
+  auto icall = (void* (*)(const char*))plat::symbol("il2cpp_resolve_icall"); if (icall) { *(void**)&distanceFrom = icall("UnityEngine.Physics2D::DistanceFrom_Internal_Injected"); *(void**)&bodyOf = icall("UnityEngine.Collider2D::get_attachedRigidbody_Injected"); }
+  if (!clsFlag || !distanceFrom || !bodyOf) { logf("Unity's distance test is missing"); return false; }
   if (!il2::missing.empty()) return false;
   return patchConstants();
+}
+
+void touchedFlag(void* c, void* f, void* col) { finChar = c; finFlag = f; finCollider = col; }
+static void snap(void* game, double t) {
+  if (snapGame != game || (snapN && t < snaps[(snapN - 1) & 63].t)) { snapN = 0; snapGame = game; }       // a new attempt
+  Snap s = {}; s.t = t; void* c = nullptr; auto pose = [](void* e) { return Pose{at<float>(e, O.pos), at<float>(e, O.pos + 4), at<float>(e, oRot)}; };
+  void* list = at<void*>(game, O.entities); int n = at<int>(list, 0x18); auto items = at<void*>(list, 0x10);
+  for (int i = 0; i < n; i++) { void* e = at<void*>(items, 0x20 + 8 * i); if (!e) continue; auto k = ((Object*)e)->klass; if (!c && k == (void*)clsCharacter) c = e; else if (k == (void*)clsFlag && s.flags < 8) s.f[s.flags++] = {e, pose(e)}; }
+  if (!c) return;
+  s.c = pose(c); s.vx = at<float>(c, O.velocity); s.vy = at<float>(c, O.velocity + 4); snaps[snapN++ & 63] = s;
+}
+static double trueFinish(double fallback) {
+  void *a = finChar ? at<void*>(at<void*>(finChar, oMainCollider), 0x10) : nullptr, *b = finCollider ? at<void*>(finCollider, 0x10) : nullptr;   // UnityEngine.Object.m_CachedPtr
+  if (!a || !b || snapN < 2) return fallback;
+  bool fixed = !bodyOf(b);                                                   // no body of its own: it can not move, and its shape is stored in world coordinates
+  auto flagAt = [&](const Snap& s, Pose& p) { if (fixed) { p = {}; return true; } for (int i = 0; i < s.flags; i++) if (s.f[i].e == finFlag) { p = s.f[i].p; return true; } return false; };
+  auto touches = [&](const Snap& s, const Snap& e, double k) {
+    Pose p, q; if (!flagAt(s, p) || !flagAt(e, q)) return false; auto mix = [&](float u, float v) { return (float)(u + (v - u) * k); };
+    float pc[2] = {mix(s.c.x, e.c.x), mix(s.c.y, e.c.y)}, pf[2] = {mix(p.x, q.x), mix(p.y, q.y)}; Dist d = {}; distanceFrom(a, pc, e.c.r, b, pf, q.r, &d); return d.valid && d.distance <= 0; };
+  int last = snapN - 1, first = std::max(0, snapN - 63), i = last; auto S = [&](int k) -> const Snap& { return snaps[k & 63]; };
+  if (!touches(S(i), S(i), 0)) i--;                                          // it can be past the flag again at the end of the step
+  while (i > first && touches(S(i), S(i), 0)) i--;                           // i: last known moment before the touch
+  for (; i < last; i++) {
+    auto &s = S(i), &e = S(i + 1); double dt = e.t - s.t; float dx = e.c.x - s.c.x, dy = e.c.y - s.c.y, v = std::max(hypotf(s.vx, s.vy), hypotf(e.vx, e.vy));
+    if (hypotf(dx, dy) > v * dt * 1.5f + 0.5f) { if (touches(e, e, 0)) return e.t; continue; }      // teleported: there is no path in between
+    if (touches(s, e, 0)) return s.t;
+    double lo = 0, hi = -1; for (int k = 1; k <= 16 && hi < 0; k++) if (touches(s, e, k / 16.0)) hi = k / 16.0; else lo = k / 16.0;
+    if (hi < 0) continue;
+    for (int k = 0; k < 16; k++) { double m = (lo + hi) / 2; (touches(s, e, m) ? hi : lo) = m; }
+    return s.t + dt * hi;
+  }
+  return fallback;
+}
+static void settle(void* game, double end) {                                 // after each part of a tick
+  snap(game, end); if (!finFlag) return;
+  double was = at<double>(game, O.time), t = trueFinish(-1); if (t >= 0) at<double>(game, O.time) = t; else at<double>(game, O.time) = end;
+  logf("finish: %.6f s, noticed by the game at %.6f, its own estimate %.6f%s", at<double>(game, O.time), end, was, t < 0 ? " (touch not found, end of the step used)" : ""); finChar = finFlag = finCollider = nullptr;
 }
 
 static VM& vmOf(void* e) {
@@ -120,24 +171,26 @@ struct Reset { ~Reset() { recover(); } };
 
 void tick(StepFn orig, void* game, float dt, bool partial, const MethodInfo* m, const Event* ev, int n, bool& held) {
   void* in = at<void*>(game, O.inputState);
+  finChar = finFlag = finCollider = nullptr; double t0 = at<double>(game, O.time); bool playing = at<int>(game, O.logicState) == 1 && !partial;
+  if (playing) snap(game, t0);
   int i = 0; while (i < n && ev[i].frac == 0) held = ev[i++].kind == EV_DOWN;
   if (i == n || at<int>(game, O.logicState) != 1) {                     // nothing inside the tick: exactly the game's own step
     for (; i < n; i++) held = ev[i].kind == EV_DOWN;
-    at<bool>(in, O.jump) = held; orig(game, dt, partial, m); return;
+    at<bool>(in, O.jump) = held; orig(game, dt, partial, m); if (playing) settle(game, t0 + (double)dt); return;
   }
   Reset guard; splitting = true; anyDown = anyUp = false; fullDt = dt;
-  double t0 = at<double>(game, O.time); uint32_t from = 0;
+  uint32_t from = 0; auto when = [&](uint32_t f) { return t0 + (double)dt * f / 65536.0; };
   at<bool>(in, O.jump) = held;
   for (; i < n; i++) {
     uint32_t part = ev[i].frac - from; float d = dt * (float)part / 65536.0f;
-    if (part) { setPart(part); scaleFriction(game, part); slice(game, d); from = ev[i].frac; }
+    if (part) { setPart(part); scaleFriction(game, part); slice(game, d); from = ev[i].frac; if (playing) { settle(game, when(from)); playing = at<int>(game, O.logicState) == 1; } }
     held = ev[i].kind == EV_DOWN; at<bool>(in, O.jump) = held;
   }
   uint32_t part = 65536 - from; float d = dt * (float)part / 65536.0f;
   setPart(part); scaleFriction(game, part);
-  bool playing = at<int>(game, O.logicState) == 1;
   scriptsPending = true;
   orig(game, d, partial, m);
+  if (playing) settle(game, t0 + (double)dt);
   if (playing && at<int>(game, O.logicState) == 1) at<double>(game, O.time) = t0 + (double)dt;   // no rounding drift against vanilla
 }
 void scriptsDt(void* game, float& dt) {                                  // scripts run once per tick with the full dt

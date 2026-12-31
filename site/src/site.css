@@ -1,0 +1,29 @@
+@import "tailwindcss";
+@import "@fontsource-variable/oxanium";
+@import "@fontsource-variable/figtree";
+
+/* colours measured from the game */
+@theme {
+  --color-night: #1c0048;
+  --color-dusk: #2a0a66;
+  --color-ledge: #8a52f5;
+  --color-ledge-dark: #6a37cf;
+  --color-spike: #ff1f55;
+  --color-boost: #19f58a;
+  --color-press: #ffd84d;
+  --color-mist: #cdbdf7;
+  --font-display: "Oxanium Variable", "Segoe UI", sans-serif;
+  --font-body: "Figtree Variable", "Segoe UI", sans-serif;
+}
+@layer base {
+  html { color-scheme: dark; scroll-behavior: smooth; scroll-padding-top: 5rem; }
+  body { @apply bg-night font-body text-[17px] leading-relaxed text-white antialiased; overflow-x: clip; }
+  h1, h2, h3 { @apply font-display font-bold leading-[1.08] text-balance; }
+  h2 { @apply text-3xl sm:text-[2.6rem]; }
+  h3 { @apply text-xl; }
+  :focus-visible { outline: 3px solid var(--color-press); outline-offset: 3px; border-radius: 4px; }
+  @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+}
+@utility wrap { @apply mx-auto w-full max-w-6xl px-5 sm:px-8; }
+@utility btn { @apply inline-flex min-h-12 items-center justify-center rounded-md px-6 font-display text-lg font-bold transition-colors; }
+@utility link { @apply underline decoration-2 underline-offset-4 decoration-ledge hover:decoration-boost; }

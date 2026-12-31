@@ -19,7 +19,7 @@
 #include <sstream>
 #include <thread>
 
-#define MOD_VERSION "1.4.0"
+#define MOD_VERSION "1.4.1"
 using MI = const MethodInfo*;
 
 // ---- small helpers -------------------------------------------------------------------------------------------
@@ -166,6 +166,10 @@ static void (*oScripts)(void*, float, MI);
 static void hScripts(void* g, float dt, MI m) { sim::scriptsDt(g, dt); oScripts(g, dt, m); }
 static void (*oActivations)(void*, float, MI);
 static void hActivations(void* g, float dt, MI m) { sim::scriptsDt(g, dt); oActivations(g, dt, m); }
+static void (*oEndFlag)(void*, void*, MI); static void* flagCollider;
+static void hEndFlag(void* c, void* collider, MI m) { flagCollider = collider; oEndFlag(c, collider, m); flagCollider = nullptr; }
+static void (*oFinishLevel)(void*, void*, MI);
+static void hFinishLevel(void* c, void* flag, MI m) { sim::touchedFlag(c, flag, flagCollider); oFinishLevel(c, flag, m); }
 static void (*oReviveCp)(void*, MI);
 static void hReviveCp(void* c, MI m) {
   if (run.cbf && gs && at<void*>(gs, F.gsChar) == c) run.ev.push_back({run.ticks, 0, EV_REVIVE, 0});
@@ -503,7 +507,8 @@ static bool setup() {
   C.loadLocal = mm(ld, "Load", 0); C.levelPath = mm(il2::cls(N, "LevelDataSerializer"), "GetDownloadedFilePath", 2); C.focused = mm(ap, "get_isFocused", 0); C.timeScale = mm(ti, "get_timeScale", 0); C.setFps = mm(ap, "set_targetFrameRate", 1); C.isOnline = mm(gsC, "IsOnline", 0); C.updateBoard = mm(rb, "UpdateUI", 0); C.startValidator = mm(sc, "StartReplayValidator", 0);
   bool ok = hook(mm(gm, "Step", 2), (void*)hStep, (void**)&oStep, "Game.Step") && hook(mm(gm, "ProcessRunningScripts", 1), (void*)hScripts, (void**)&oScripts, "ProcessRunningScripts") &&
     hook(mm(gm, "ProcessScriptActivations", 1), (void*)hActivations, (void**)&oActivations, "ProcessScriptActivations") && hook(mm(es, "Update", 0), (void*)hPump, (void**)&oPump, "EventSystem.Update") &&
-    hook(mm(ch, "ReviveAtCheckpoint", 0), (void*)hReviveCp, (void**)&oReviveCp, "ReviveAtCheckpoint");
+    hook(mm(ch, "ReviveAtCheckpoint", 0), (void*)hReviveCp, (void**)&oReviveCp, "ReviveAtCheckpoint") &&
+    hook(mm(ch, "CollideWithEndFlag", 1), (void*)hEndFlag, (void**)&oEndFlag, "CollideWithEndFlag") && hook(mm(ch, "FinishLevel", 1), (void*)hFinishLevel, (void**)&oFinishLevel, "FinishLevel");
   if (sv.on) ok = ok && hook(mm(sc, "StartGame", 0), (void*)hStartGame, (void**)&oStartGame, "StartGame") && hook(mm(st, "Awake", 0), (void*)hSteam, (void**)&oSteam, "SteamManager.Awake") &&
     hook(mm(hp, "Add", 1), (void*)hPrefix, (void**)&oPrefix, "HttpListenerPrefixCollection.Add") && hook(mm(vs, "Open", 5), (void*)hValOpen, (void**)&oValOpen, "Validator.Open") &&
     hook(mm(vs, "Restart", 1), (void*)hValRestart, (void**)&oValRestart, "Validator.Restart") && hook(mm(vs, "ProcessFrame", 1), (void*)hValFrame, (void**)&oValFrame, "Validator.ProcessFrame") &&

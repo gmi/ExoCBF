@@ -317,10 +317,13 @@ def status_json(c, r):
     if r["error"]: o["error"] = r["error"]
     if r["time"]: o.update(timeMs=r["time"], rank=rank(c, r))
     return o
+MIN_MOD = (1, 4, 1)                                      # older versions measure the finish time differently
 def submit(h, c, q):
     p = h.player(c); LIMITS.hit(("run", p["id"]), 20, 60); js, ev, rep, lf = parse_upload(h.body(MAX_BODY)); j = obj(js)
     rid, level, ver, ms = j.get("runId"), j.get("levelId"), j.get("levelVersion"), j.get("timeMs")
     if not (isinstance(rid, str) and ID.match(rid) and isinstance(level, str) and ID.match(level) and type(ver) is int and 0 <= ver < 10**6 and type(ms) is int and 0 < ms < 10**8): raise Bad("bad run data")
+    v = re.fullmatch(r"(\d{1,4})\.(\d{1,4})\.(\d{1,4})", str(j.get("mod")))
+    if not v or tuple(map(int, v.groups())) < MIN_MOD: raise Bad("this server needs ExoCBF " + ".".join(map(str, MIN_MOD)) + " or newer, please update the mod")
     if j.get("gameHash") not in VALIDATOR.builds: raise Bad("your game version differs from the server's, update the game or ask the server owner to update")
     if len(lf) > 16 << 20 or len(rep) > 24 << 20: raise Bad("the upload is too big", 413)
     ticks, inputs = check_events(ev); check_replay(rep, rid, level, ver, ms, ticks)

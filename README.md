@@ -4,41 +4,42 @@
 
 **Click between frames for [Exoracer](https://store.steampowered.com/app/2845120/), with its own verified leaderboard**
 
-Windows · Linux · Proton · Mac (experimental)
+[**Download**](https://github.com/gmi/ExoCBF/releases/latest) · [**Website**](https://gmi.github.io/ExoCBF/) · [**Install guide**](https://gmi.github.io/ExoCBF/install/)
 
-<img src="docs/cbf-run.gif" width="720" alt="A CBF run on Hard 1 that ends with the message: CBF run verified, 11.647s, rank #1">
+<img src="docs/cbf-run.gif" width="720" alt="A CBF run on Hard 1 that ends with the message: CBF run verified, 11.626s, rank #1">
 
 <sub>A real CBF run on the Linux version, played by the test script. The message at the end comes from the server.</sub>
 
 </div>
 
-Exoracer looks at your jump button 60 times per second. Press between two of those looks and the game acts late, by up to
-16.7 ms. **ExoCBF makes every press and release count at the moment it really happened.** With an 8000 Hz mouse or
-keyboard that is about 133 possible moments per step instead of 1.
+Exoracer checks your jump button 60 times per second. Press between two checks and the game acts up to 16.7 ms late.
+ExoCBF counts each press and release at the moment you make it. With an 8000 Hz mouse or keyboard you get about 133
+different moments per step.
 
-- **Real sub-frame physics.** The game's own movement code runs in smaller parts, so it also works for hooks, water and fans.
-- **Fair.** CBF runs have their own leaderboard and are never sent to the official one.
-- **Cheat-checked.** A server replays every run in the real game before it counts.
-- **Easy.** One zip, one installer, no mod loader. Turn it on or off in the game with **F8**.
+- Hooks, water and fans work too, because the game's own physics code runs in smaller parts.
+- CBF runs have their own leaderboard. The mod never sends them to the official servers.
+- A server plays each run again in a real copy of the game before you get a rank.
+- You switch it on and off in the game with **F8**.
 
 [Install](#install) · [Use it](#use-it) · [How it works](#how-it-works) · [Host a server](#host-your-own-server) · [FAQ](#faq) · [Build](#build-it-yourself)
 
 ## Install
 
-Get `ExoCBF-<version>.zip` from the person who runs your CBF server. Their address is already built in. **Unpack the whole
-zip and close Exoracer first.**
+Download the zip for your system, unpack it, close Exoracer and run the installer inside. The leaderboard server is set up already.
 
-| | |
-|---|---|
-| **Windows** | Double-click `install-windows.bat` |
-| **Linux** | Open a terminal in the folder and run `./install-linux.sh`. It finds out by itself whether you have the Linux version or Proton |
-| **Mac** | Open Terminal, type `bash` and a space, drag `install-mac.sh` into the window, press Enter |
+| System | Download | Run |
+|---|---|---|
+| **Windows** | [ExoCBF-windows.zip](https://github.com/gmi/ExoCBF/releases/latest/download/ExoCBF-windows.zip) | Double-click `install-windows.bat` |
+| **Linux** (also Proton) | [ExoCBF-linux.zip](https://github.com/gmi/ExoCBF/releases/latest/download/ExoCBF-linux.zip) | `./install-linux.sh` |
+| **Mac** (untested) | [ExoCBF-mac.zip](https://github.com/gmi/ExoCBF/releases/latest/download/ExoCBF-mac.zip) | `bash install-mac.sh` |
+
+The [install guide](https://gmi.github.io/ExoCBF/install/) shows each step and what to do when something goes wrong.
 
 Then start Exoracer from Steam as usual. To remove the mod, run the same installer with `uninstall` (Windows) or `--uninstall` (Linux, Mac).
 
 > [!WARNING]
-> **The Mac version has never been started on a real Mac.** It fits the game's Mac files in every check that is possible
-> without one. Macs with an Apple chip need Apple's Rosetta, which the installer offers. If it does not work, uninstalling
+> **Nobody has started the Mac version on a real Mac yet.** Its parts fit the game's Mac files, and that is all I could
+> check without one. Macs with an Apple chip need Apple's Rosetta, which the installer offers. If it does not work, uninstalling
 > puts the original game back.
 
 <details>
@@ -55,7 +56,7 @@ The trade-off: every program you run could then read your keyboard and mouse, al
 
 ## Use it
 
-The first time you reach the menu, the mod tells you how to switch it.
+You see this message the first time you reach the main menu.
 
 <img src="docs/screenshots/first-launch.png" width="720" alt="Message in the main menu: Click between frames (CBF) is ON. To turn it on or off, press F8 or use the switch in Settings, Game">
 
@@ -69,7 +70,7 @@ The first time you reach the menu, the mod tells you how to switch it.
 <td><b>Compare times</b> in the new CBF tab. Season and Global stay the normal boards. <i>(Sample players)</i></td>
 </tr>
 <tr>
-<td><img src="docs/screenshots/run-verified.png" alt="Finish screen with the message: CBF run verified, 11.647s, rank #1"></td>
+<td><img src="docs/screenshots/run-verified.png" alt="Finish screen with the message: CBF run verified, 11.626s, rank #1"></td>
 <td><img src="docs/screenshots/run-rejected.png" alt="Finish screen with the message: CBF run rejected, these inputs are a copy of another player's run"></td>
 </tr>
 <tr>
@@ -88,6 +89,10 @@ without a press run the game's own code unchanged.
 
 All inputs are shifted by the same single step (16.7 ms), so the distance between your presses stays exact.
 
+**Finish time.** The normal game checks the flag at the end of a step and then adds an estimate. After a CBF run, the mod
+calculates the moment you first touched the flag. CBF times are therefore
+about 14 to 27 ms lower than the normal game shows for the same run, and clicking at the flag does not help.
+
 <img src="docs/how-runs-are-checked.svg" width="900" alt="Your game sends inputs and time to your CBF server. The server feeds only the inputs into a real copy of Exoracer. Same finish and time: leaderboard. Otherwise: rejected">
 
 The server does not trust the time or the replay your game sends. It plays your inputs itself, and has to reach the finish
@@ -97,9 +102,10 @@ at your time, to within 1 ms. If that fails it tries up to three times before it
 
 | | Result |
 |---|---|
-| Linux version of the game | 27 of 27 test levels accepted by the server, no difference between play and replay |
-| Windows version, run through Wine | 12 of 12 accepted. Not tried on a real Windows PC yet |
+| Linux version of the game | 15 levels with 1.4.1 and 27 with 1.4.0. The server accepted all of them, with no difference between play and replay |
+| Windows version, under Wine on Linux | 12 levels with 1.4.1, all accepted. Not tried on a real Windows PC yet |
 | Timing of real key presses, Linux | within 0.1 ms, 12 presses |
+| Finish time | within 1 ms of the game's own flag check at 1 ms steps, on all 42 test replays |
 | Forged, edited and broken uploads | every one refused, honest ones still accepted |
 | Mac version | not started on a Mac yet |
 
@@ -116,6 +122,8 @@ You need a VPS with Ubuntu or Debian (x86-64), and your own copy of the **Window
 ./package.sh https://cbf.example.com
 ```
 
+If you don't want to build, take `ExoCBF-server.tar.gz` from the [latest release](https://github.com/gmi/ExoCBF/releases/latest) and use it in step 2. Your players then have to set your address themselves: `--server https://cbf.example.com` after the installer on Linux and Mac, or the `server=` line in `cbf.ini` on Windows.
+
 **2. Copy the server and the game to the VPS.**
 
 ```bash
@@ -128,7 +136,7 @@ rsync -a --info=progress2 ~/.local/share/Steam/steamapps/common/Exoracer dist/Ex
 tar xzf ExoCBF-server.tar.gz && sudo ./ExoCBF-server/install-vps.sh --game ~/Exoracer --domain cbf.example.com
 ```
 
-**4. Send `dist/ExoCBF-<version>.zip` to your players.** They do not have to set anything.
+**4. Send your players the zip for their system from `dist/`.**
 
 The server needs almost no memory while idle. A replay uses about 0.6 GB and the game stops again after 90 seconds without work.
 
@@ -165,6 +173,16 @@ Not for CBF runs, and no achievements either. Turn CBF off for those.
 </details>
 
 <details>
+<summary><b>Why is my CBF time lower than my normal time?</b></summary><br>
+CBF counts the exact moment you touch the flag. The normal game shows about 14 to 27 ms more for the same run. The two leaderboards are separate, so this is the same for everyone on the CBF one.
+</details>
+
+<details>
+<summary><b>It says I need a newer version</b></summary><br>
+The server only takes runs from versions that measure the finish time in the same way. Download the newest zip and run the installer again. You keep your settings.
+</details>
+
+<details>
 <summary><b>Does it work in races and lobbies?</b></summary><br>
 Online modes always use normal input, so nobody gets an advantage there.
 </details>
@@ -196,11 +214,14 @@ After a game update on Linux or Mac, Steam may put the original files back: run 
 
 ## Build it yourself
 
+You only need this to change the mod or to put your own server address in it.
+
 | Script | Builds | Needs |
 |---|---|---|
 | `mod/build.sh` | Windows and Proton | clang-cl and lld-link (LLVM), Windows SDK from `xwin splat`. Set `LLVM_BIN` and `XWIN_DIR` |
 | `mod/build-posix.sh` | Linux and Mac | [Zig](https://ziglang.org) 0.17. Set `ZIG` |
-| `package.sh ADDRESS` | everything, into `dist/` | both of the above |
+| `package.sh ADDRESS` | all downloads, into `dist/` | both of the above |
+| `npm run build` in `site/` | the website | Node 22 |
 
 ```
 mod/       the mod: physics, input, menus, uploads
@@ -208,8 +229,9 @@ server/    leaderboard and run checker, Python standard library only
 install/   installers for players
 tests/     sends forged runs to a test server
 docs/      player guide and pictures
+site/      the website (React, Tailwind)
 ```
 
 ---
 
-<sub>Unofficial fan project, not connected to the makers of Exoracer. It contains no game files; you need your own copy of the game. Uses [MinHook](https://github.com/TsudaKageyu/minhook) by Tsuda Kageyu (BSD licence).</sub>
+<sub>Unofficial fan project, not connected to the makers of Exoracer. You need your own copy of the game, and the downloads contain no game files. The player artwork on the website comes from Exoracer, used with permission. Uses [MinHook](https://github.com/TsudaKageyu/minhook) by Tsuda Kageyu (BSD licence).</sub>

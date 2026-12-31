@@ -11,14 +11,14 @@ import verified from "./img/run-verified.webp";
 import rejected from "./img/run-rejected.webp";
 
 const CHECK = [
-  ["You finish a level", "The mod sends your key times, your finish time and the replay to the CBF server."],
+  ["You finish a level", "If it is your best CBF run on that level, the mod sends your key times, finish time and replay to the CBF server."],
   ["The server plays it again", "It starts a real copy of Exoracer and feeds in your key times. It does not trust the time or the replay you sent."],
   ["The times have to match", "The copy must reach the flag within 1 ms of your time. If it fails, the server tries again, up to three times."],
   ["You get your rank", "A message in the game tells you the result a few seconds later."],
 ];
 const TESTED = [
-  ["Linux version of the game", "15 levels with version 1.4.1 and 27 with 1.4.0. The server accepted all of them. Twelve real key presses arrived within 0.1 ms."],
-  ["Windows version", "12 levels with version 1.4.1, under Wine on Linux. The server accepted all of them. Nobody has tried it on a Windows PC yet."],
+  ["Linux version of the game", "15 levels with version 1.4.2 and 27 with 1.4.0. The server accepted all of them. Twelve real key presses arrived within 0.1 ms, before the mod rounds them to 480 per second."],
+  ["Windows version", "12 levels with version 1.4.2, under Wine on Linux. The server accepted all of them. Nobody has tried it on a Windows PC yet."],
   ["Mac version", "Built, but nobody has started it on a Mac. If you try it, please report what happens."],
 ];
 const FAQ = [
@@ -26,7 +26,7 @@ const FAQ = [
   ["Will I get banned from the normal leaderboard?", "The mod blocks CBF runs from going to the official servers, so they can't end up on the normal leaderboard. The makers of Exoracer have not approved this mod, and I can't speak for them."],
   ["Does it work in races and lobbies?", "Those use normal input, with CBF on or off. You get no advantage over the people you race."],
   ["Can I use a gamepad?", "Yes, with the normal timing of 60 checks per second."],
-  ["Which data does the server get?", "Your display name, country and equipped skins, plus the key times and replay of each CBF run you finish. For community levels it also gets the level file."],
+  ["Which data does the server get?", "Your display name, country and equipped skins, plus the key times and replay of each CBF run that beats your own best on that level. Slower runs stay on your PC. For community levels it also gets the level file."],
   ["Can people still cheat?", "The server proves that the key times give that finish time. It can't tell whether a person or a bot pressed the keys. Names are not checked against Steam either."],
   ["My CBF time is lower than normal. Is that right?", "Yes. The normal game shows 14 to 27 ms more for the same run, because it checks the flag 60 times per second and then adds an estimate. CBF works out the moment you touched the flag."],
 ];
@@ -72,7 +72,7 @@ function Home() {
       <main>
         <section className="wrap grid items-end gap-x-12 gap-y-6 pt-10 pb-8 lg:grid-cols-[1.15fr_1fr] lg:pt-12">
           <h1 className="text-[2.6rem] sm:text-6xl">Click between frames for Exoracer</h1>
-          <div><p className="max-w-2xl text-lg text-mist">Exoracer checks your jump button 60 times per second. This mod counts each press and release at the moment you make it, and gives those runs their own leaderboard.</p>
+          <div><p className="max-w-2xl text-lg text-mist">Exoracer checks your jump button 60 times per second. This mod checks it 480 times per second, and gives those runs their own leaderboard.</p>
           <div className="mt-5 flex flex-wrap gap-3">
             <a href={mine ? download(mine) : "#download"} className="btn bg-press text-night hover:bg-white">{mine ? `Download for ${SYSTEMS[mine].name}` : "Download"}</a>
             <a href={GUIDE + (mine ? "#" + mine : "")} className="btn bg-dusk hover:bg-ledge-dark">Install guide</a>
@@ -85,8 +85,8 @@ function Home() {
           <h2>How it works</h2>
           <div className="space-y-5">
             <p>The game moves everything in steps of 16.7 ms. Press between two steps and it waits for the next one, so the same jump can come out 1 ms late or 16 ms late.</p>
-            <p>When you press inside a step, the mod splits that step at your press. The game's own physics code runs the first part, then your jump, then the second part. Friction, water and fans get their share in each part, so clicking faster gives you no speed.</p>
-            <p>With an 8000 Hz mouse or keyboard you have about 133 different moments in each step. The mod shifts all your inputs by one step, which keeps the gaps between them exact.</p>
+            <p>When you press inside a step, the mod splits that step close to your press. The game's own physics code runs the first part, then your jump, then the second part. Friction, water and fans get their share in each part, so clicking faster gives you no speed.</p>
+            <p>CBF counts input 480 times per second. That gives you 8 moments in each step, about 2.1 ms apart, where the normal game has one. The server refuses runs with finer timing, so a mouse faster than 1000 Hz gives you no edge.</p>
           </div>
         </section>
 

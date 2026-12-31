@@ -13,8 +13,8 @@
 </div>
 
 Exoracer checks your jump button 60 times per second. Press between two checks and the game acts up to 16.7 ms late.
-ExoCBF counts each press and release at the moment you make it. With an 8000 Hz mouse or keyboard you get about 133
-different moments per step.
+ExoCBF counts your presses and releases on a grid of **480 per second**. That gives you 8 moments per step instead of 1,
+about 2.1 ms apart.
 
 - Hooks, water and fans work too, because the game's own physics code runs in smaller parts.
 - CBF runs have their own leaderboard. The mod never sends them to the official servers.
@@ -46,8 +46,8 @@ Then start Exoracer from Steam as usual. To remove the mod, run the same install
 <summary><b>Linux: what is "precise input"?</b></summary>
 <br>
 
-The installer asks about it. With it, the mod reads the exact time of each press from the Linux kernel, so the full polling
-rate of your device counts. Without it, times come from the desktop, under Proton in steps of 1 ms.
+You can leave it off. With it, the mod reads the time of each press from the Linux kernel. Without it, times come from the
+desktop, under Proton in steps of 1 ms. CBF rounds to 2.1 ms in both cases, so the difference is small.
 
 The trade-off: every program you run could then read your keyboard and mouse, also while another window is in front. It needs
 `sudo` once, and uninstalling removes it.
@@ -74,7 +74,7 @@ You see this message the first time you reach the main menu.
 <td><img src="docs/screenshots/run-rejected.png" alt="Finish screen with the message: CBF run rejected, these inputs are a copy of another player's run"></td>
 </tr>
 <tr>
-<td><b>Finish a level</b> and the server checks your run. A few seconds later you see your rank.</td>
+<td><b>Beat your best</b> and the server checks your run. A few seconds later you see your rank. Slower runs are not sent.</td>
 <td><b>Cheated runs</b> are refused, with the reason. This one copied another player's inputs.</td>
 </tr>
 </table>
@@ -83,11 +83,13 @@ You see this message the first time you reach the main menu.
 
 <img src="docs/how-cbf-works.svg" width="900" alt="Timeline. Normal: a press at 21.7 ms counts at the next step, 11.7 ms late. CBF: the step is split at the press">
 
-When you press inside a step, the mod runs that step in two parts: up to your press, and after it. Effects the game applies
+Each step has 8 slots of 2.1 ms. When you press inside a step, the mod runs that step in two parts, split at the slot of
+your press. Effects the game applies
 once per step, such as air friction, water and fans, are shared out by length, so extra clicks give no extra speed. Steps
 without a press run the game's own code unchanged.
 
-All inputs are shifted by the same single step (16.7 ms), so the distance between your presses stays exact.
+All inputs are shifted by the same single step (16.7 ms). Press and release within one slot and the release moves to the
+next one, so quick taps are not lost. The server refuses input that is finer than the grid.
 
 **Finish time.** The normal game checks the flag at the end of a step and then adds an estimate. After a CBF run, the mod
 calculates the moment you first touched the flag. CBF times are therefore
@@ -102,9 +104,9 @@ at your time, to within 1 ms. If that fails it tries up to three times before it
 
 | | Result |
 |---|---|
-| Linux version of the game | 15 levels with 1.4.1 and 27 with 1.4.0. The server accepted all of them, with no difference between play and replay |
-| Windows version, under Wine on Linux | 12 levels with 1.4.1, all accepted. Not tried on a real Windows PC yet |
-| Timing of real key presses, Linux | within 0.1 ms, 12 presses |
+| Linux version of the game | 15 levels with 1.4.2 and 27 with 1.4.0. The server accepted all of them, with no difference between play and replay |
+| Windows version, under Wine on Linux | 12 levels with 1.4.2, all accepted. Not tried on a real Windows PC yet |
+| Timing of real key presses, Linux | captured within 0.1 ms, 12 presses, before rounding to 480 per second |
 | Finish time | within 1 ms of the game's own flag check at 1 ms steps, on all 42 test replays |
 | Forged, edited and broken uploads | every one refused, honest ones still accepted |
 | Mac version | not started on a Mac yet |
@@ -179,7 +181,7 @@ CBF counts the exact moment you touch the flag. The normal game shows about 14 t
 
 <details>
 <summary><b>It says I need a newer version</b></summary><br>
-The server only takes runs from versions that measure the finish time in the same way. Download the newest zip and run the installer again. You keep your settings.
+The server only takes runs from versions that time input and the finish in the same way. Download the newest zip and run the installer again. You keep your settings.
 </details>
 
 <details>
@@ -194,7 +196,7 @@ Yes, but it keeps the normal timing of 60 times per second.
 
 <details>
 <summary><b>What does the server get from me?</b></summary><br>
-Your display name, country, equipped skins, and the inputs and replay of finished CBF runs. For community levels also the level file.
+Your display name, country, equipped skins, and the inputs and replay of CBF runs that beat your own best on that level. Slower runs stay on your PC. For community levels also the level file.
 </details>
 
 <details>

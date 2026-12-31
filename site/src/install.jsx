@@ -22,7 +22,7 @@ const GUIDES = {
     steps: [
       ["Close Exoracer", <>If you use Proton, start the game once before you install the mod, so that Steam creates its Proton folder.</>],
       ["Unpack the zip and run the installer", <><p>Open a terminal and paste this. Change the folder if you saved the zip somewhere else.</p><Command>cd ~/Downloads && unzip -o ExoCBF-linux.zip && ./ExoCBF-linux/install-linux.sh</Command></>],
-      ["Choose your input", <>The installer asks about precise input. Answer <K>y</K> and the mod reads the time of each press from the kernel, at the full rate of your device. It needs your sudo password once. The catch: other programs you run can then read your keyboard and mouse too, even in the background. Answer <K>N</K> and the mod uses key times from the desktop, which are less exact.</>],
+      ["Answer the question about precise input", <>You can answer <K>N</K>. With <K>y</K> the mod reads the time of each press from the kernel, and it needs your sudo password once. CBF rounds to 2.1 ms either way, so the difference is small. The catch: other programs you run can then read your keyboard and mouse too, even in the background.</>],
       ["Start Exoracer from Steam", <>If the installer told you to log out first, do that before you play.</>],
     ],
     remove: <Command>~/Downloads/ExoCBF-linux/install-linux.sh --uninstall</Command>,

@@ -19,7 +19,7 @@
 #include <sstream>
 #include <thread>
 
-#define MOD_VERSION "1.4.1"
+#define MOD_VERSION "1.4.2"
 using MI = const MethodInfo*;
 
 // ---- small helpers -------------------------------------------------------------------------------------------
@@ -74,7 +74,7 @@ static void toast(const std::string& s) {
 #include "ui.inc"
 
 // ---- client: one run -----------------------------------------------------------------------------------------
-struct Run { bool cbf = false, upload = false, wasOk = false, held = false; std::string id, why; uint32_t ticks = 0; int mismatch = 0;
+struct Run { bool cbf = false, upload = false, wasOk = false, held = false; std::string id, why; uint32_t ticks = 0; int mismatch = 0; std::vector<char> late;
   int64_t winEnd = 0, minLag = INT64_MAX; int lagN = 0; std::vector<Event> ev; };
 static Run run; static std::map<std::string, Run> finished; static void* gs; static uint32_t splitTicks;
 static bool inGsStep, inputSeen, overUi;
@@ -137,11 +137,17 @@ static void clientTick(sim::StepFn orig, void* game, float dt, bool partial, MI 
   selftest::feed(in, start, end, presses);
 #endif
   bool polled = at<bool>(in, sim::O.jump); Event ev[MAX_EVENTS_PER_TICK]; int n = 0; bool cur = run.held;
-  auto put = [&](uint32_t f, bool d) { if (n < MAX_EVENTS_PER_TICK && d != cur) { if (n && f <= ev[n - 1].frac) f = ev[n - 1].frac + 1u; if (f > 65535) return; ev[n++] = {run.ticks, (uint16_t)f, (uint8_t)(d ? EV_DOWN : EV_UP), 0}; cur = d; } };
+  auto late = std::move(run.late); run.late.clear();
+  auto put = [&](uint32_t f, bool d) {                                     // f: when in this tick. Rounded down to the grid; changes in one slot move to the next free one, if needed in the next tick
+    if (d == cur) return; f = f / SLOT * SLOT; if (n && f <= ev[n - 1].frac) f = ev[n - 1].frac + SLOT; cur = d;
+    if (run.late.empty() && f < 65536 && n < MAX_EVENTS_PER_TICK) ev[n++] = {run.ticks, (uint16_t)f, (uint8_t)(d ? EV_DOWN : EV_UP), 0};
+    else if (run.late.size() < 4) run.late.push_back(d); else run.late.pop_back();          // faster than the grid for long: leave out a press and its release
+  };
   bool ok = inputSeen && at<bool>(game, sim::O.inputEnabled);
   if (!ok) put(0, false);                                                  // menu open or input disabled by the level
   else if (!run.wasOk) put(0, polled);
   else {
+    for (char d : late) put(0, d);
     // A change the capture did not see comes from a device it does not know (gamepad): follow the game's own input at once. Shortly after
     // a captured change the two may differ for a moment, so wait a few ticks then.
     if (polled != cur && presses.empty() && (run.mismatch >= 3 || now - input::lastEvent() > plat::freq() / 5)) { put(0, polled); run.mismatch = 0; }
@@ -209,14 +215,15 @@ static std::string userJson() {
   return "\"name\":" + s(F.uName) + ",\"country\":" + std::to_string(u ? at<int>(u, F.uCountry) : 0) + ",\"playerIcon\":" + s(F.uIcon) + ",\"skin\":" + s(F.uSkin) +
     ",\"gliderSkin\":" + s(F.uGlider) + ",\"hookSkin\":" + s(F.uHook) + ",\"trail\":" + s(F.uTrail) + ",\"secondaryTrail\":" + s(F.uTrail2);
 }
+// level: as a query. best: the server confirmed that the run is faster than the player's best there.
 // A run is kept and sent again when the server is unreachable or busy (status 0, 429, 5xx).
-struct Pending { std::string id, body; int tries; uint64_t at; }; static std::vector<Pending> outbox; static bool sending;
+struct Pending { std::string id, body, level; int64_t ms; int tries; uint64_t at; bool best; }; static std::vector<Pending> outbox; static bool sending;
 static bool again(Pending p, int status, const std::string& why) {
   if (status != 0 && status != 429 && status < 500) return false;
   if (++p.tries >= 12) { toast("CBF run could not be uploaded: " + why); return true; }
   if (p.tries == 1) toast("CBF: " + why + ", trying again soon"); p.at = plat::ms() + 5000ull * p.tries; outbox.push_back(std::move(p)); return true;
 }
-static std::map<std::string, uint64_t> pendingRuns; static uint64_t nextPoll;
+static std::map<std::string, std::string> pendingLevel; static std::map<std::string, uint64_t> pendingRuns; static uint64_t nextPoll;
 static std::string msText(const std::string& ms) { long long t = atoll(ms.c_str()); char b[32]; snprintf(b, 32, "%lld.%03lld", t / 1000, t % 1000); return b; }
 static void result(const std::string& id, const std::string& j) {
   std::string st = jsonGet(j, "status"); if (st == "queued" || st == "running") return;
@@ -234,7 +241,7 @@ static void upload(const Run& r, const std::string& replay, const std::string& l
     ",\"mod\":\"" MOD_VERSION "\",\"gameHash\":\"" + gameHash + "\"," + userJson() + "}";
   auto part = [](const std::string& s) { uint32_t n = (uint32_t)s.size(); return std::string((char*)&n, 4) + s; };
   std::string body = "CBF1" + part(j) + part(ev) + part(replay) + part(levelFile), id = r.id;
-  outbox.push_back({id, std::move(body), 0, 0});
+  outbox.push_back({id, std::move(body), "?levelId=" + level + "&levelVersion=" + std::to_string(ver), ms, 0, 0, false});
 }
 static std::string errorOf(const net::Reply& r) { std::string e = jsonGet(r.body, "error"); return !e.empty() ? e : r.status ? "server error " + std::to_string(r.status) : "the server could not be reached"; }
 static void sendNext() {                                  // one upload at a time; registers first if there is no account yet
@@ -243,10 +250,18 @@ static void sendNext() {                                  // one upload at a tim
   if (cfg.token.empty()) return net::request("POST", "/v1/register", "{" + userJson() + "}", [p](net::Reply r) {
     sending = false; std::string t = jsonGet(r.body, "token");
     if (r.status == 200 && !t.empty()) { cfg.token = t; net::setToken(t); saveCfg(); outbox.push_back(p); } else if (!again(p, r.status, errorOf(r))) toast("CBF: could not register with the server: " + errorOf(r)); });
+  if (!p.best) {                                          // only a new personal best is uploaded
+    for (auto& [id, t] : pendingRuns) if (pendingLevel[id] == p.level) { sending = false; p.at = plat::ms() + 1000; outbox.push_back(p); return; }   // an earlier run here is still being checked
+    return net::request("GET", "/v1/me" + p.level, "", [p](net::Reply r) {
+      sending = false; if (r.status != 200 && again(p, r.status, errorOf(r))) return;
+      std::string b = r.status == 200 ? jsonGet(r.body, "time") : ""; Pending q = p; q.best = true;
+      if (b.empty() || p.ms < atoll(b.c_str())) { outbox.insert(outbox.begin(), q); return; }
+      logf("not uploaded: %lld ms, best %s ms", (long long)p.ms, b.c_str()); toast("CBF: " + msText(std::to_string(p.ms)) + "s, your best is " + msText(b) + "s"); SELFTEST(done("not a best")); });
+  }
   net::request("POST", "/v1/runs", p.body, [p](net::Reply r) {
     sending = false;
     if (r.status == 401) { cfg.token.clear(); net::setToken(""); Pending q = p; if (q.tries++ < 2) outbox.push_back(q); else toast("CBF run could not be uploaded: the server does not accept this account"); return; }
-    if (r.status == 200) { pendingRuns[p.id] = plat::ms() + 180000; nextPoll = plat::ms() + 1500; return result(p.id, r.body); }
+    if (r.status == 200) { pendingLevel[p.id] = p.level; pendingRuns[p.id] = plat::ms() + 180000; nextPoll = plat::ms() + 1500; return result(p.id, r.body); }
     if (!again(p, r.status, errorOf(r))) toast("CBF run rejected: " + errorOf(r)); });
 }
 static void (*oFinalize)(void*, void*, void*, void*, void*, void*, bool, MI);

@@ -49,6 +49,7 @@ def parse_upload(b):
     if p != len(b): raise Bad("incomplete upload")
     return parts
 
+SLOTS = 8                                                # input moments per tick: 8 * 60 = 480 per second
 def check_events(b):
     if len(b) < 16 or b[:4] != b"CBFE": raise Bad("bad input data")
     ver, ticks, n = struct.unpack_from("<III", b, 4)
@@ -64,7 +65,8 @@ def check_events(b):
             last = (tick, -1); continue
         if tick == last[0] and frac <= last[1]: raise Bad("bad input data")
         in_tick += 1; inputs += 1
-        if in_tick > 16 or kind == held: raise Bad("bad input data")
+        if in_tick > SLOTS or kind == held: raise Bad("bad input data")
+        if frac % (65536 // SLOTS): raise Bad("this leaderboard counts input 480 times per second, please update the mod")
         held, last = kind, (tick, frac)
     return ticks, inputs
 
@@ -317,7 +319,7 @@ def status_json(c, r):
     if r["error"]: o["error"] = r["error"]
     if r["time"]: o.update(timeMs=r["time"], rank=rank(c, r))
     return o
-MIN_MOD = (1, 4, 1)                                      # older versions measure the finish time differently
+MIN_MOD = (1, 4, 2)                                      # older versions time input or the finish differently
 def submit(h, c, q):
     p = h.player(c); LIMITS.hit(("run", p["id"]), 20, 60); js, ev, rep, lf = parse_upload(h.body(MAX_BODY)); j = obj(js)
     rid, level, ver, ms = j.get("runId"), j.get("levelId"), j.get("levelVersion"), j.get("timeMs")

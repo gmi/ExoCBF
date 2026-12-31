@@ -55,9 +55,10 @@ if ! can_read; then
   if [ "$PRECISE" = ask ]; then
     cat <<'T'
 
-Precise input (recommended for 8000 Hz devices)
-  Without it, CBF gets key times from the desktop. They are less exact, under Proton in steps of 1 ms.
-  With it, the mod reads the kernel's own timestamps, so the full polling rate of your device counts.
+Precise input (optional)
+  Without it, CBF gets key times from the desktop, under Proton in steps of 1 ms.
+  With it, the mod reads the kernel's own timestamps. CBF rounds to 2.1 ms (480 per second) in both cases,
+  so the difference is small.
   Trade-off: a system rule lets programs of the logged-in user read keyboards and mice directly. Any program you
   run could then see key presses, including in other windows. This needs sudo once.
 T

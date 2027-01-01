@@ -25,6 +25,8 @@ bool patch(void* at, const void* bytes, size_t n);     // write into code
 uint8_t* functionEnd(uint8_t* start);
 bool write64(void* at, void* value);                    // Android: change a pointer in a library's data
 bool loadFrom(uint32_t* at, const void* value, int bytes);   // ARM: make a constant-loading instruction read our value
+bool replaceSelf(const std::string& data);              // put a new version of the mod in the place of this one; it is used from the next start on
+void cleanOld();                                       // remove what an earlier replaceSelf left behind
 bool hotkey(int f);                                    // F1..F12 went down since the last call, game in front
 bool hookCreate(void* target, void* detour, void** original); bool hookEnable(void* target); bool hookEnableAll(); void hookRemoveAll(); const char* hookError();
 }

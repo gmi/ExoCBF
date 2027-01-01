@@ -38,6 +38,10 @@ The [install guide](https://gmi.github.io/ExoCBF/install/) shows each step and w
 
 Then start Exoracer from Steam as usual. To remove the mod, run the same installer with `uninstall` (Windows) or `--uninstall` (Linux, Mac).
 
+**New versions.** From 1.5.1 on, the mod looks for a new version when the game starts and asks you in the main menu. **Update**
+downloads and installs it, and you use it from the next start on. On a phone the button opens the ExoCBF app, which does the
+same. If you have 1.5.0 or older, install 1.5.1 by hand once.
+
 > [!WARNING]
 > **Nobody has started the Mac version on a real Mac yet.** Its parts fit the game's Mac files, and that is all I could
 > check without one. Macs with an Apple chip need Apple's Rosetta, which the installer offers. If it does not work, uninstalling
@@ -130,6 +134,7 @@ at your time, to within 1 ms. If that fails it tries up to three times before it
 | Linux version of the game | 16 levels with 1.5.0, 15 with 1.4.2 and 27 with 1.4.0. The server accepted all of them, with no difference between play and replay |
 | Windows version, under Wine on Linux | 12 levels with 1.5.0, all accepted. Not tried on a real Windows PC yet |
 | Android version, on a virtual phone | 15 levels with 1.5.0, all accepted. In 84 replays the player was in the same place as on Windows in all 51,829 steps. Not tried on a real phone yet |
+| Updating from inside the game | works on Linux, on Windows under Wine and on a virtual phone. Damaged files and files signed by someone else are refused. Not tried on a Mac |
 | Timing of touches, Android | 28 touches, each counted in the right one of the 480 slots per second |
 | Timing of real key presses, Linux | captured within 0.1 ms, 12 presses, before rounding to 480 per second |
 | Finish time | within 1 ms of the game's own flag check at 1 ms steps, on all 42 test replays |
@@ -148,6 +153,8 @@ You need a VPS with Ubuntu or Debian (x86-64), and your own copy of the **Window
 ```bash
 ./package.sh https://cbf.example.com
 ```
+
+A mod that you build like this never looks for updates, so it can not replace your address with the one from here.
 
 If you don't want to build, take `ExoCBF-server.tar.gz` from the [latest release](https://github.com/gmi/ExoCBF/releases/latest) and use it in step 2. Your players then have to set your address themselves: `--server https://cbf.example.com` after the installer on Linux and Mac, or the `server=` line in `cbf.ini` on Windows.
 
@@ -188,7 +195,7 @@ The server needs almost no memory while idle. A replay uses about 0.6 GB and the
 
 1. Add a line to `server/builds.txt` with the SHA-256 of the new `GameAssembly` file for Windows, Linux and Mac, and of `libil2cpp.so` for Android. This is what lets all players share one leaderboard.
 2. Run `package.sh` again, copy the new game folder and server archive to the VPS, and run the installer again. Runs are kept.
-3. If the update changed the physics code, the mod switches itself off and says so in `cbf.log`. It then needs a new version.
+3. If the update changed the physics code, the mod switches itself off and says so in `cbf.log`. It then needs a new version. The message about a new version still appears in the menu.
 
 </details>
 
@@ -222,6 +229,12 @@ Yes, but it keeps the normal timing of 60 times per second.
 <details>
 <summary><b>What does the server get from me?</b></summary><br>
 Your display name, country, equipped skins, and the inputs and replay of CBF runs that beat your own best on that level. Slower runs stay on your device. For community levels also the level file.
+</details>
+
+<details>
+<summary><b>What does the update check send?</b></summary><br>
+The mod downloads one small file from this GitHub page at the start of the game, so GitHub sees your IP address as with any download. Nothing about you or your runs goes there. To turn it off, set <code>updates=0</code> in <code>cbf.ini</code>.<br><br>
+The mod only installs files that are signed with the key of this project. Somebody who gets into the GitHub account alone can not send you an update.
 </details>
 
 <details>

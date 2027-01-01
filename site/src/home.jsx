@@ -28,6 +28,7 @@ const FAQ = [
   ["Does it work in races and lobbies?", "Those use normal input, with CBF on or off. You get no advantage over the people you race."],
   ["Can I use a gamepad?", "Yes, with the normal timing of 60 checks per second."],
   ["Which data does the server get?", "Your display name, country and equipped skins, plus the key times and replay of each CBF run that beats your own best on that level. Slower runs stay on your device. For community levels it also gets the level file."],
+  ["How do I get new versions?", "The mod looks for one when the game starts and asks you in the main menu. Press Update, then restart the game. This works from version 1.5.1 on. The check downloads one small file from GitHub and sends nothing about you or your runs. You can turn it off with updates=0 in cbf.ini."],
   ["Can people still cheat?", "The server proves that the key times give that finish time. It can't tell whether a person or a bot pressed the keys. Names are not checked against Steam either."],
   ["My CBF time is lower than normal. Is that right?", "Yes. The normal game shows 14 to 27 ms more for the same run, because it checks the flag 60 times per second and then adds an estimate. CBF works out the moment you touched the flag."],
 ];
@@ -118,7 +119,7 @@ function Home() {
         <section className="wrap py-20">
           <h2>What I tested</h2>
           <dl className="mt-8 divide-y-2 divide-dusk">{TESTED.map(([t, d]) => <div key={t} className="grid gap-x-10 gap-y-1 py-5 md:grid-cols-[1fr_2fr]"><dt className="font-display text-xl font-bold">{t}</dt><dd className="text-mist">{d}</dd></div>)}</dl>
-          <p className="mt-6 max-w-3xl text-mist">All of it on game version 2.9.8 (Steam build 27271426), without a login. If a game update changes the physics code, the mod switches itself off and you play the normal game until I release a new version.</p>
+          <p className="mt-6 max-w-3xl text-mist">All of it on game version 2.9.8 (Steam build 27271426), without a login. If a game update changes the physics code, the mod switches itself off and you play the normal game until I release a new version. The mod tells you in the menu when it is there.</p>
         </section>
 
         <section className="wrap">

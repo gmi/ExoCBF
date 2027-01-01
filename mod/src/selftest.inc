@@ -18,6 +18,7 @@ static int keyState(int vk) { return input::keyDown(input::vkToLinux(vk)) ? 0x80
 #endif
  static bool inFront() { return true; } static void toFront() {}
 #endif
+static bool key(int vk) { return (keyState(vk) & 0x8000) || !plat::read(plat::gameDir() + "key" + std::to_string(vk)).empty(); }     // a real key, or a file the test script made
 static bool menuTest();
 struct Plan { std::string id; int ver; std::vector<Event> in; };
 static std::vector<Plan> plans; static size_t cur = 0, next = 0; static bool on, down; static int wait = 0; static MI loadTut, stockGet, assetsGet; static int clStock; static uint64_t opened;
@@ -80,6 +81,10 @@ static void openPhoneSettings() {                         // the file key0 exist
   was = now;
 }
 #endif
+static void openMenu() { auto D = il2::cls(N, "DataController"); auto d = il2::invoke(C.dataGet, nullptr, nullptr); for (auto [f, k] : {std::pair{"<User>k__BackingField", "User"}, {"<UserFriendship>k__BackingField", "UserFriendship"}, {"<CurrentSeason>k__BackingField", "Season"}, {"<ServerConstants>k__BackingField", "ServerConstants"}}) { int o = il2::off(D, f); if (d && !at<void*>(d, o)) { auto c = il2::cls(N, k); auto x = il2::newObject(c); il2::invoke(il2::method(c, ".ctor", 0), x, nullptr); il2::setRef(d, o, x); } }
+      auto sk = il2::cls(N, "StartController"); auto st = il2::invoke(il2::method(sk, "get_Instance", 0), nullptr, nullptr); if (auto lu = at<void*>(st, il2::off(sk, "loadingUI"))) { void* none[] = {nullptr}; il2::invoke(il2::method((Il2CppClass*)((Object*)lu)->klass, "Close", 1), lu, none); }
+      bool t; il2::invoke(il2::method(il2::cls(N, "Screens"), "OpenMenu", 0), il2::invoke(C.screensGet, nullptr, nullptr), nullptr, &t); logf("selftest: menu opened, threw %d", t); }
+static void offFrame() { static int n; if (++n == 60) { C.dataGet = il2::method(il2::cls(N, "DataController"), "get_Instance", 0); openMenu(); } auto al = il2::invoke(C.alertGet, nullptr, nullptr); static int seen, k; if (seen != alerts) { seen = alerts; k = 0; } if (al && alerts && ++k > 20) { static auto cg = il2::cls("UnityEngine", "CanvasGroup"), an = il2::cls(N, "AnimController"); void* t = ui::transform(ui::go(at<void*>(al, il2::off((Il2CppClass*)al->klass, "buttonContainer")))); for (int i = 0; i < 2; i++) if (void* q = ui::parent(t)) t = q; for (void* x : ui::all(ui::go(t), an)) il2::invoke(il2::method(an, "Stop", 0), x, nullptr); for (void* c : ui::all(ui::go(t), cg)) { float one = 1; void* a[] = {&one}; il2::invoke(il2::method(cg, "set_alpha", 1), c, a); } } }
 static void frame() {
 #ifdef __ANDROID__
   openPhoneSettings();
@@ -117,12 +122,10 @@ static void frame() {
   if (wait == 40) { int en = 0; void* a[] = {&en}; auto lc = il2::cls(N, "Localization"); auto get = il2::method(lc, "get_Instance", 0); il2::invoke(il2::method(lc, "Initialize", 1), get ? il2::invoke(get, nullptr, nullptr) : nullptr, a); il2::missing.clear(); }
   if (menuTest()) {
     if (wait % 30 == 0) toFront();
-    if (++wait == 60) { auto D = il2::cls(N, "DataController"); auto d = il2::invoke(C.dataGet, nullptr, nullptr); for (auto [f, k] : {std::pair{"<User>k__BackingField", "User"}, {"<UserFriendship>k__BackingField", "UserFriendship"}, {"<CurrentSeason>k__BackingField", "Season"}, {"<ServerConstants>k__BackingField", "ServerConstants"}}) { int o = il2::off(D, f); if (d && !at<void*>(d, o)) { auto c = il2::cls(N, k); auto x = il2::newObject(c); il2::invoke(il2::method(c, ".ctor", 0), x, nullptr); il2::setRef(d, o, x); } }
-      auto sk = il2::cls(N, "StartController"); auto st = il2::invoke(il2::method(sk, "get_Instance", 0), nullptr, nullptr); if (auto lu = at<void*>(st, il2::off(sk, "loadingUI"))) { void* none[] = {nullptr}; il2::invoke(il2::method((Il2CppClass*)((Object*)lu)->klass, "Close", 1), lu, none); }
-      bool t; il2::invoke(il2::method(il2::cls(N, "Screens"), "OpenMenu", 0), il2::invoke(C.screensGet, nullptr, nullptr), nullptr, &t); logf("selftest: menu opened, threw %d", t); }
+    if (++wait == 60) openMenu();
     if (wait % 200 == 0) logf("selftest: menu in front %d", menuInFront());
-    if (wait > 60) { static Il2CppClass *cg = il2::cls("UnityEngine", "CanvasGroup"), *an = il2::cls(N, "AnimController"); static MI alpha = il2::method(cg, "set_alpha", 1), stop = il2::method(an, "Stop", 0); auto al = il2::invoke(C.alertGet, nullptr, nullptr); static int n; static bool k5; bool d5 = keyState('5') & 0x8000;
-      if (d5 && !k5 && al) { auto bc = il2::cls("UnityEngine.UI", "Button"); auto bs = ui::all(ui::go(at<void*>(al, il2::off((Il2CppClass*)al->klass, "buttonContainer"))), bc); void* no[] = {nullptr}; if (!bs.empty()) il2::invoke(il2::method(bc, "OnSubmit", 1), bs[0], no); logf("selftest: OK pressed (%zu buttons)", bs.size()); n = -100000; } k5 = d5;
+    if (wait > 60) { static Il2CppClass *cg = il2::cls("UnityEngine", "CanvasGroup"), *an = il2::cls(N, "AnimController"); static MI alpha = il2::method(cg, "set_alpha", 1), stop = il2::method(an, "Stop", 0); auto al = il2::invoke(C.alertGet, nullptr, nullptr); static int n; static bool k5; static int seen; if (seen != alerts) { seen = alerts; n = 0; } bool d6 = key('6'), d5 = key('5') || d6;
+      if (d5 && !k5 && al) { auto bc = il2::cls("UnityEngine.UI", "Button"); auto bs = ui::all(ui::go(at<void*>(al, il2::off((Il2CppClass*)al->klass, "buttonContainer"))), bc); void* no[] = {nullptr}; size_t w = d6 && bs.size() > 1 ? 1 : 0; if (!bs.empty()) il2::invoke(il2::method(bc, "OnSubmit", 1), bs[w], no); logf("selftest: button %zu of %zu pressed", w + 1, bs.size()); n = -100000; } k5 = d5;
       if (al && cfg.introShown && ++n > 30) { void* t = ui::transform(ui::go(at<void*>(al, il2::off((Il2CppClass*)al->klass, "buttonContainer")))); for (int i = 0; i < 2; i++) if (void* q = ui::parent(t)) t = q;
         for (void* x : ui::all(ui::go(t), an)) il2::invoke(stop, x, nullptr); for (void* c : ui::all(ui::go(t), cg)) { float one = 1; void* a[] = {&one}; il2::invoke(alpha, c, a); } } }
     return; }

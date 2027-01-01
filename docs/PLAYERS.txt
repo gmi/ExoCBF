@@ -26,7 +26,7 @@ USE
 
 GOOD TO KNOW
   - Your CBF time is the exact moment you touch the flag. The normal game shows about 14 to 27 ms more for the same run.
-  - Version 1.4.2 or newer is needed to upload runs. To update, run the installer again.
+  - Version 1.4.2 or newer is needed to upload runs. To update from 1.5.0 or older, run the installer again.
   - Races, lobbies and other online modes always use normal input.
   - CBF runs give no medals and no achievements. Play with CBF off for those.
   - Gamepads work, but only with the normal 60 per second timing.
@@ -35,6 +35,8 @@ GOOD TO KNOW
     level file for community levels.
   - After a game update the mod may switch itself off until there is a new version. The game then runs normally.
     After an update on Linux (Linux version) or Mac, Steam may also remove the mod. Run the installer again then.
+  - The mod looks for a new version when the game starts and asks you in the main menu. Press Update, then restart
+    the game. To turn this off, set updates=0 in cbf.ini.
   - Settings: cbf.ini in the game folder. Problems: look at cbf.log in the same folder.
     Mac: both are in the folder Library/Application Support/ExoCBF in your home folder.
 

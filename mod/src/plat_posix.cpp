@@ -84,6 +84,11 @@ bool hookEnable(void* t) { auto i = hooks.find(t); if (i == hooks.end()) return 
 bool hookEnableAll() { for (auto& [t, h] : hooks) if (!hookEnable(t)) return false; return true; }
 void hookRemoveAll() { for (auto i = hooks.begin(); i != hooks.end();) i = i->second.on ? std::next(i) : hooks.erase(i); }
 const char* hookError() { return err; }
+static std::string self() { Dl_info i = {}; return dladdr((void*)self, &i) && i.dli_fname ? i.dli_fname : ""; }
+bool replaceSelf(const std::string& d) {                // the running game keeps the old file until it closes
+  std::string p = self(), n = p + ".new"; if (p.empty()) return false; if (!write(n, d) || read(n) != d || chmod(n.c_str(), 0755) || rename(n.c_str(), p.c_str())) { unlink(n.c_str()); return false; } return true;
+}
+void cleanOld() {}
 bool hotkey(int f) { return input::hotkey(f); }
 }
 #endif

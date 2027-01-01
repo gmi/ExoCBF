@@ -17,7 +17,7 @@ ours() { grep -aq exocbf_start "$1"; }              # our start program, not the
 denied() { die "macOS did not allow changing the game. Allow Terminal in System Settings > Privacy & Security > App Management, then run this again"; }
 if [ "$UNINSTALL" = 1 ]; then
   if ours "$EXE"; then [ -f "$EXE.original" ] || die "the original start program is missing: in Steam use Properties > Installed Files > Verify"; mv -f "$EXE.original" "$EXE" || denied; fi
-  rm -f "$EXE.original" "$MOD" || denied; echo "ExoCBF removed. Your settings stay in $SET/cbf.ini"; exit 0
+  rm -f "$EXE.original" "$MOD" "$MOD.new" || denied; echo "ExoCBF removed. Your settings stay in $SET/cbf.ini"; exit 0
 fi
 [ -f mac/Exoracer ] && [ -f mac/libexocbf.dylib ] && [ -f cbf.ini ] || die "files are missing next to this script, unpack the whole zip"
 # The mod uses the Intel part of the game. Macs with an Apple chip run it through Apple's Rosetta.

@@ -6,6 +6,10 @@
 #include "input.h"
 #include "net.h"
 #include "sim.h"
+#include "update.h"
+#ifdef __ANDROID__
+#include "android.h"
+#endif
 #include <algorithm>
 #include <chrono>
 #include <cstdarg>
@@ -19,7 +23,9 @@
 #include <sstream>
 #include <thread>
 
-#define MOD_VERSION "1.5.0"
+#ifndef MOD_VERSION
+#define MOD_VERSION "1.5.1"
+#endif
 using MI = const MethodInfo*;
 
 // ---- small helpers -------------------------------------------------------------------------------------------
@@ -35,13 +41,13 @@ static std::string gameHash;                             // SHA-256 of the GameA
 #endif
 
 // ---- settings ------------------------------------------------------------------------------------------------
-static struct { std::string server, token; bool enabled = true, introShown = false; int hotkey = 8; } cfg;
+static struct { std::string server, token; bool enabled = true, introShown = false, updates = true; int hotkey = 8; } cfg;
 static void loadCfg() {
   std::istringstream f(plat::read(plat::gameDir() + "cbf.ini")); std::string l;
   while (std::getline(f, l)) {
     while (!l.empty() && (l.back() == '\r' || l.back() == ' ')) l.pop_back(); size_t e = l.find('='); if (l.empty() || l[0] == '#' || e == std::string::npos) continue;
     std::string k = l.substr(0, e), v = l.substr(e + 1);
-    if (k == "server") cfg.server = v; else if (k == "token") cfg.token = v; else if (k == "enabled") cfg.enabled = v != "0"; else if (k == "intro_shown") cfg.introShown = v == "1";
+    if (k == "server") cfg.server = v; else if (k == "token") cfg.token = v; else if (k == "enabled") cfg.enabled = v != "0"; else if (k == "intro_shown") cfg.introShown = v == "1"; else if (k == "updates") cfg.updates = v != "0";
     else if (k == "hotkey" && v.size() >= 2 && (v[0] == 'F' || v[0] == 'f')) { int n = atoi(v.c_str() + 1); if (n >= 1 && n <= 12) cfg.hotkey = n; }
   }
   while (!cfg.server.empty() && cfg.server.back() == '/') cfg.server.pop_back();
@@ -50,6 +56,7 @@ static void loadCfg() {
 static void saveCfg() {
   std::string s = "# ExoCBF settings\n# server: only to use another CBF leaderboard server, e.g. https://cbf.example.com. Empty = the built-in one\nserver=" + (cfg.server == CBF_DEFAULT_SERVER ? "" : cfg.server) +
     "\n# hotkey: turns CBF on and off (F1-F12)\nhotkey=F" + std::to_string(cfg.hotkey) + "\nenabled=" + (cfg.enabled ? "1" : "0") +
+    "\n# updates: set to 0 to stop looking for new versions of the mod at the start of the game\nupdates=" + (cfg.updates ? "1" : "0") +
     "\n# intro_shown: set to 0 to see the welcome message again\nintro_shown=" + (cfg.introShown ? "1" : "0") +
     "\n# token: your secret for this server. Do not share it.\ntoken=" + cfg.token + "\n";
   plat::write(plat::gameDir() + "cbf.ini", s);
@@ -62,7 +69,7 @@ static struct {
   int dcUser, uName, uCountry, uSkin, uGlider, uHook, uTrail, uTrail2, uIcon;
   int vsRunData, vsChar, vsGame, rdId, rrCallback7, rrCallback3, rrCallback1, rbTab, rbScope, rbGlobalToggle, rbGlobalDivider, rbFriendsToggle, rbWorld, rbRegion, rbFriends, setModel, menuWide, menuTall, phoneModel;
 } F;
-static struct { Il2CppClass *context, *localData, *cl7, *cl3, *cl1; MI getReplayPath, persistent, toastGet, toastShow, dataGet, cb7, cb3, cb1, timeScale, setFps, isOnline, updateBoard, startValidator, loadLocal, levelPath, alertGet, alertOk, alertOpen, screensGet, screenNow, uiFocused, screenFocused, focused; uint32_t boardPin; } C;
+static struct { Il2CppClass *context, *localData, *cl7, *cl3, *cl1; MI getReplayPath, persistent, toastGet, toastShow, dataGet, cb7, cb3, cb1, timeScale, setFps, isOnline, updateBoard, startValidator, loadLocal, levelPath, openUrl, alertGet, alertOk, alertOpen, screensGet, screenNow, uiFocused, screenFocused, focused; uint32_t boardPin; } C;
 
 static std::string lastToast;
 static void toast(const std::string& s) {
@@ -418,9 +425,20 @@ static void pollSwitch() {
 }
 
 // ---- first launch: explain the switch once -----------------------------------------------------------------------------
-static bool showIntro() {                                  // the game's own message window with an OK button
-  auto alert = il2::invoke(C.alertGet, nullptr, nullptr); void* none[] = {nullptr}; auto ok = il2::invoke(C.alertOk, nullptr, none); auto lc = il2::paramClass(C.alertOpen, 2); if (!alert || !ok || !lc) return false;
-  auto list = il2::newObject(lc); il2::invoke(il2::method(lc, ".ctor", 0), list, nullptr); void* add[] = {ok}; il2::invoke(il2::method(lc, "Add", 1), list, add);
+// The game's own message window. Without buttons it gets the game's "Ok". A button runs its function on the main thread and closes the window.
+[[maybe_unused]] static int alerts;                       // how many were shown
+struct AlertChoice { const char* text; void (*run)(void*, MI); };
+static bool showAlert(const std::string& head, const std::string& detail, std::initializer_list<AlertChoice> choices = {}) {
+  auto alert = il2::invoke(C.alertGet, nullptr, nullptr); void* none[] = {nullptr}; auto lc = il2::paramClass(C.alertOpen, 2); if (!alert || !lc) return false;
+  auto list = il2::newObject(lc); il2::invoke(il2::method(lc, ".ctor", 0), list, nullptr); auto put = [&](Object* b) { void* add[] = {b}; il2::invoke(il2::method(lc, "Add", 1), list, add); };
+  if (!choices.size()) { auto ok = il2::invoke(C.alertOk, nullptr, none); if (!ok) return false; put(ok); }
+  for (auto& c : choices) {
+    static Il2CppClass* act = il2::cls("System", "Action"); auto b = il2::invoke(C.alertOk, nullptr, none); if (!b || !act) return false; auto bc = (Il2CppClass*)b->klass; auto a = il2::newObject(act);     // a C# delegate that calls our function
+    at<void*>(a, il2::off(act, "method_ptr")) = at<void*>(a, il2::off(act, "invoke_impl")) = (void*)c.run; at<void*>(a, il2::off(act, "method_code")) = a; at<const void*>(a, il2::off(act, "method")) = C.alertOk;
+    il2::setRef(b, il2::off(bc, "callback"), a); il2::setRef(b, il2::off(bc, "key"), nullptr); il2::setRef(b, il2::off(bc, "text"), il2::str(c.text)); put(b); }
+  void* a[] = {il2::str(head), il2::str(detail), list}; bool threw = false; il2::invoke(C.alertOpen, alert, a, &threw); alerts++; return !threw;
+}
+static bool showIntro() {
   std::string key = "F" + std::to_string(cfg.hotkey);
   // the headline text is white, the detail text a dim purple: the instructions belong in the first one
 #ifdef __ANDROID__
@@ -428,9 +446,7 @@ static bool showIntro() {                                  // the game's own mes
 #else
   std::string how = "To turn it on or off, press <b>" + key + "</b>\nor use the switch in <b>Settings > Game</b>";
 #endif
-  void* a[] = {il2::str(std::string("Click between frames (CBF) is ") + (cfg.enabled ? "ON" : "OFF") + "\n\n<size=80%>" + how + "</size>"),
-    il2::str("CBF runs have their own leaderboard and give no medals."), list};
-  bool threw = false; il2::invoke(C.alertOpen, alert, a, &threw); return !threw;
+  return showAlert(std::string("Click between frames (CBF) is ") + (cfg.enabled ? "ON" : "OFF") + "\n\n<size=80%>" + how + "</size>", "CBF runs have their own leaderboard and give no medals.");
 }
 static bool menuInFront() {                                // main menu open, nothing on top of it (patch notes, rewards, login, ...)
   auto s = il2::invoke(C.screensGet, nullptr, nullptr); auto cur = s ? il2::invoke(C.screenNow, s, nullptr) : nullptr; if (!ui::alive(cur) || strcmp(il2::className(cur), "MenuScreen")) return false;
@@ -442,6 +458,69 @@ static void pollIntro() {
   if (!menuInFront()) { since = 0; return; } if (!since) since = plat::ms(); if (plat::ms() - since < 1000) return;
   if (showIntro()) { cfg.introShown = true; saveCfg(); logf("welcome message shown"); } else if (++tries >= 3) cfg.introShown = true;   // not saved: tried again at the next launch
 }
+
+// ---- new versions of the mod -----------------------------------------------------------------------------------------------
+// Looked up once per start, asked once per start, installed only after the player says so. Used from the next start on.
+#ifdef CBF_UPDATE_REPO
+static std::string releases() {
+#ifdef CBF_SELFTEST
+  if (auto u = plat::env("EXO_CBF_UPDATES"); !u.empty()) return u;
+#endif
+  return "https://github.com/" CBF_UPDATE_REPO "/releases";
+}
+#ifdef _WIN32
+#define SYSTEM "windows"
+#elif defined(__ANDROID__)
+#define SYSTEM "android"
+#elif defined(__APPLE__)
+#define SYSTEM "mac"
+#else
+#define SYSTEM "linux"
+#endif
+static struct { update::Info info; bool found = false, asked = false; std::string say, detail; bool page = false; } upd;     // say: a message that waits for the main menu
+static void openPage(void* = nullptr, MI = nullptr) { void* a[] = {il2::str(releases() + "/latest")}; il2::invoke(C.openUrl, nullptr, a); }
+static void later(void*, MI) { logf("update: later"); }
+static void updateFailed(const std::string& why) { logf("update failed: %s", why.c_str()); upd.say = "The update did not work.\n\n<size=80%>" + why + "</size>"; upd.detail = "You can keep playing with this version, or install the new one from the download page."; upd.page = true; }
+static void startUpdate(void*, MI) {
+#ifdef __ANDROID__
+  logf("update: opening the ExoCBF app"); if (!android::openInstaller()) openPage();
+#else
+  if (upd.info.file.empty()) return openPage();
+  logf("update: downloading %s", upd.info.version.c_str()); toast("Downloading ExoCBF " + upd.info.version);
+  net::request("GET", releases() + "/download/v" + upd.info.version + "/" + upd.info.file, "", [](net::Reply r) {
+    if (r.status != 200) return updateFailed("The download failed.");
+    if (r.body.size() != upd.info.size || plat::sha256(r.body) != upd.info.sha256) return updateFailed("The downloaded file is damaged, so it was not used.");
+    if (!plat::replaceSelf(r.body)) return updateFailed("The new file could not be saved in the game folder.");
+    logf("update: %s installed", upd.info.version.c_str()); upd.say = "ExoCBF " + upd.info.version + " is installed.\n\n<size=80%>Restart Exoracer to use it.</size>"; upd.detail = "Until then you play with version " MOD_VERSION "."; });
+#endif
+}
+static void checkUpdate() {
+  plat::cleanOld(); if (!cfg.updates) return;
+#ifdef CBF_SELFTEST
+  if (plat::env("EXO_CBF_UPDATES").empty()) return;
+#endif
+  net::request("GET", releases() + "/latest/download/update.txt", "", [](net::Reply r) {
+    if (r.status != 200) { logf("update check: no answer (%d)", r.status); return; } update::Info i;
+#ifdef CBF_SELFTEST
+    std::string key = plat::env("EXO_CBF_UPDATE_KEY"); if (key.empty()) key = update::PUBLIC_KEY;
+#else
+    std::string key = update::PUBLIC_KEY;
+#endif
+    if (!update::read(r.body, SYSTEM, i, key.c_str())) { logf("update check: the answer is not signed with the right key or not readable, ignored"); return; }
+    upd.found = update::newer(i.version, MOD_VERSION); logf("update check: newest version %s%s", i.version.c_str(), upd.found ? "" : ", nothing to do"); upd.info = i; });
+}
+static bool modOff;                                      // the mod does not know this version of the game
+static void pollUpdate() {
+  static uint64_t next, since; if ((!upd.found || upd.asked) && upd.say.empty()) return; if (plat::ms() < next) return; next = plat::ms() + 250;
+  if (!menuInFront()) { since = 0; return; } if (!since) since = plat::ms(); if (plat::ms() - since < 700) return; since = 0;
+  if (!upd.say.empty()) { auto s = upd.say, d = upd.detail; upd.say.clear(); if (upd.page) showAlert(s, d, {{"Later", later}, {"Open page", openPage}}); else showAlert(s, d); upd.page = false; return; }
+  upd.asked = true; bool page = upd.info.file.empty();
+  if (!showAlert("ExoCBF " + upd.info.version + " is available.\n\n<size=80%>" + (modOff ? std::string("CBF is off, because this version of ExoCBF does not know this version of Exoracer.") : "You have " MOD_VERSION ".") + (upd.info.notes.empty() ? "" : "\n" + upd.info.notes) + "</size>",
+      page ? "This update needs the installer from the download page." : "You keep your settings and your leaderboard account.", {{"Later", later}, {page ? "Open page" : "Update", startUpdate}})) logf("update: the message could not be shown");
+}
+#else
+static bool modOff; static void checkUpdate() {} static void pollUpdate() {}
+#endif
 
 // ---- server mode: replay a run from its inputs -------------------------------------------------------------------
 static struct { bool on = false; std::string dir; std::string port, id; std::vector<Event> ev; size_t next = 0; uint32_t tick = 0, ticks = 0; bool held = false, loaded = false;
@@ -519,7 +598,7 @@ static void hPump(void* s, MI m) {                         // EventSystem.Update
 #ifdef CBF_SELFTEST
   selftest::frame();
 #endif
-  sendNext(); pollTab(); pollSwitch(); pollIntro();
+  sendNext(); pollTab(); pollSwitch(); pollIntro(); if (cfg.introShown) pollUpdate();
 #ifdef CBF_SELFTEST
   selftest::workMs += (plat::now() - w0) * 1000.0 / plat::freq();
 #endif
@@ -545,6 +624,9 @@ static bool hook(MI m, void* h, void** o, const char* n) {
 }
 #define N "NyanStudio"
 static bool setup() {
+#ifdef CBF_SELFTEST
+  if (!plat::env("EXO_CBF_BREAK").empty()) { logf("selftest: pretending not to know this game version"); return false; }
+#endif
   if (!sim::init()) { logf("unsupported game version. missing: %s", il2::missing.c_str()); return false; }
   auto gsC = il2::cls(N, "GameScreen"), lv = il2::cls(N, "LevelData"), ctx = il2::cls(N, "Context"), gp = il2::cls(N, "GameParams"), lr = il2::cls(N, "LocalRun"), ld = il2::cls(N, "LocalData"),
        ls = il2::cls(N, "LocalSettings"), lc = il2::cls(N, "LocalControlSettings"), ai = il2::cls(N, "ActionInput"), dc = il2::cls(N, "DataController"), us = il2::cls(N, "User"), rs = il2::cls(N, "RunService"),
@@ -572,7 +654,7 @@ static bool setup() {
   C.dataGet = mm(dc, "get_Instance", 0); C.cb7 = mm(C.cl7, "<GetBestGlobalWorldRuns>b__0", 2); C.cb3 = mm(C.cl3, "<GetUserBestGlobalRun>b__0", 2); C.cb1 = mm(C.cl1, "<GetReplayData>b__0", 2);
   C.alertGet = mm(al, "get_Instance", 0); C.alertOk = mm(ab, "Ok", 1); C.alertOpen = il2::methodSig(al, "Open", {"System.String", "System.String", "System.Collections.Generic.List<NyanStudio.AlertButton>"});
   C.screensGet = mm(ss, "get_Instance", 0); C.screenNow = mm(ss, "get_CurrentScreen", 0); C.uiFocused = mm(bu, "IsFocused", 0); C.screenFocused = mm(ms, "IsFocused", 0);
-  C.loadLocal = mm(ld, "Load", 0); C.levelPath = mm(il2::cls(N, "LevelDataSerializer"), "GetDownloadedFilePath", 2); C.focused = mm(ap, "get_isFocused", 0); C.timeScale = mm(ti, "get_timeScale", 0); C.setFps = mm(ap, "set_targetFrameRate", 1); C.isOnline = mm(gsC, "IsOnline", 0); C.updateBoard = mm(rb, "UpdateUI", 0); C.startValidator = mm(sc, "StartReplayValidator", 0);
+  C.loadLocal = mm(ld, "Load", 0); C.levelPath = mm(il2::cls(N, "LevelDataSerializer"), "GetDownloadedFilePath", 2); C.focused = mm(ap, "get_isFocused", 0); C.openUrl = mm(ap, "OpenURL", 1); C.timeScale = mm(ti, "get_timeScale", 0); C.setFps = mm(ap, "set_targetFrameRate", 1); C.isOnline = mm(gsC, "IsOnline", 0); C.updateBoard = mm(rb, "UpdateUI", 0); C.startValidator = mm(sc, "StartReplayValidator", 0);
   bool ok = hook(mm(gm, "Step", 2), (void*)hStep, (void**)&oStep, "Game.Step") && hook(mm(gm, "ProcessRunningScripts", 1), (void*)hScripts, (void**)&oScripts, "ProcessRunningScripts") &&
     hook(mm(gm, "ProcessScriptActivations", 1), (void*)hActivations, (void**)&oActivations, "ProcessScriptActivations") && hook(mm(es, "Update", 0), (void*)hPump, (void**)&oPump, "EventSystem.Update") &&
     hook(mm(ch, "ReviveAtCheckpoint", 0), (void*)hReviveCp, (void**)&oReviveCp, "ReviveAtCheckpoint") &&
@@ -616,6 +698,25 @@ static bool setup() {
   if (plat::hookEnableAll()) return true; logf("%s", plat::hookError()); return false;
 }
 
+// The mod is off, for example after a game update. The message about a new version should still appear, and it only needs the menu.
+static void hPumpOff(void* s, MI m) {
+  oPump(s, m); net::pump(); pollUpdate();
+#ifdef CBF_SELFTEST
+  selftest::offFrame();
+#endif
+}
+static void setupOff() {
+#ifdef CBF_UPDATE_REPO
+  il2::missing.clear(); auto mm = [](Il2CppClass* c, const char* n, int a) { return c ? il2::method(c, n, a) : nullptr; }; auto al = il2::cls(N, "AlertController"), ss = il2::cls(N, "Screens"), ms = il2::cls(N, "MenuScreen"), bu = il2::cls(N, "BaseUI"), tc = il2::cls(N, "ToastController"), es = il2::cls("UnityEngine.EventSystems", "EventSystem");
+  if (!al || !ss || !ms || !bu || !es || !ui::init()) return; F.menuWide = il2::off(ms, "menuLandscapeUI"); F.menuTall = il2::off(ms, "menuUI"); C.alertGet = mm(al, "get_Instance", 0); C.alertOk = mm(il2::cls(N, "AlertButton"), "Ok", 1); C.alertOpen = il2::methodSig(al, "Open", {"System.String", "System.String", "System.Collections.Generic.List<NyanStudio.AlertButton>"});
+  C.screensGet = mm(ss, "get_Instance", 0); C.screenNow = mm(ss, "get_CurrentScreen", 0); C.uiFocused = mm(bu, "IsFocused", 0); C.screenFocused = mm(ms, "IsFocused", 0); C.openUrl = mm(il2::cls("UnityEngine", "Application"), "OpenURL", 1); if (!il2::missing.empty()) { logf("update message not possible here: %s", il2::missing.c_str()); return; }
+  C.toastGet = mm(tc, "get_Instance", 0); C.toastShow = tc ? il2::method(tc, "Show", 1, "String") : nullptr; auto up = mm(es, "Update", 0); modOff = true;
+  if (up && hook(up, (void*)hPumpOff, (void**)&oPump, "EventSystem.Update") && plat::hookEnable(up->methodPointer)) checkUpdate();
+#ifdef CBF_SELFTEST
+  selftest::setup(); plat::hookEnableAll();
+#endif
+#endif
+}
 static int (*oInit)(const char*);
 static int hInit(const char* d) {
   int r = oInit(d); bool ok = false;
@@ -623,11 +724,11 @@ static int hInit(const char* d) {
   if (auto f = plat::env("EXO_CBF_DUMP"); !f.empty()) selftest::dumpMethods(plat::gameDir() + f);
 #endif
   if (il2::load()) ok = setup(); else logf("il2cpp exports missing: %s", il2::missing.c_str());
-  logf(ok ? "ready" : "CBF is DISABLED, the game runs unmodified"); if (!ok) return r;
+  logf(ok ? "ready" : "CBF is DISABLED, the game runs unmodified"); if (!ok) { if (!sv.on && il2::missing.find("il2cpp_") == std::string::npos) setupOff(); return r; }
   std::thread([] { gameHash = plat::sha256(plat::read(plat::assembly())); logf("game build %s", gameHash.substr(0, 12).c_str()); }).detach();
   // The game reports exceptions to its developers. Reports from a modded game would only mislead them.
   if (auto cr = il2::cls("UnityEngine.CrashReportHandler", "CrashReportHandler")) if (auto set = il2::method(cr, "set_enableCaptureExceptions", 1)) { bool off = false; void* a[] = {&off}; il2::invoke(set, nullptr, a); }
-  if (!sv.on) { std::istringstream f(plat::read(plat::gameDir() + "cbf_runs.txt")); std::string l; while (std::getline(f, l)) cbfIds.insert(l); input::start(); net::configure(cfg.server); net::setToken(cfg.token); }
+  if (!sv.on) { std::istringstream f(plat::read(plat::gameDir() + "cbf_runs.txt")); std::string l; while (std::getline(f, l)) cbfIds.insert(l); input::start(); net::configure(cfg.server); net::setToken(cfg.token); checkUpdate(); }
   return r;
 }
 static void begin() {                                      // before the game's code library is used
@@ -654,7 +755,6 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD why, LPVOID) {
 }
 #elif defined(__ANDROID__)
 // The mod takes the place of libmain.so, the small library that Android loads first and that then loads Unity. The game's own one is kept as libexomain.so.
-#include "android.h"
 #include <dlfcn.h>
 void platStart(void* gameAssembly, const std::string& assembly);
 extern "C" JNIEXPORT jint JNI_OnLoad(JavaVM* vm, void* reserved) {

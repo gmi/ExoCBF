@@ -22,6 +22,7 @@ if not errorlevel 1 (
 )
 if /i "%~1"=="uninstall" (
   del /q "%GAME%\version.dll" 2>nul
+  del /q "%GAME%\version.dll.old" "%GAME%\version.dll.new" 2>nul
   del /q "%GAME%\cbf.log" 2>nul
   echo ExoCBF removed. Your settings stay in cbf.ini in the game folder.
   goto done

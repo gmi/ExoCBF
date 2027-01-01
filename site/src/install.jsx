@@ -56,15 +56,15 @@ const GUIDES = {
 const HELP_PHONE = [
   ["The game starts, but I see no CBF message", <>The message appears once, the first time you reach the main menu. Look in Settings &gt; Advanced settings for the switch.</>],
   ["There is a game update", <>Google Play can't update the copy. Uninstall Exoracer, install it from Google Play, then open the ExoCBF app and make a new copy. If the app says that it does not support this version, you need a new version of the mod.</>],
-  ["There is a new version of the mod", <>Download the new file and open it, then tap <b>Update</b> in the ExoCBF app. You keep your login and your settings.</>],
+  ["There is a new version of the mod", <>The game tells you in the main menu. Tap <b>Update</b> there, then <b>Update</b> in the ExoCBF app. Open the app again afterwards and tap <b>Update</b> once more, so that the new version gets into the game. You keep your login and your settings. If you have version 1.5.0, download the new file by hand once.</>],
   ["Android says the app was not installed", <>The normal Exoracer may still be on the phone for another user or in a work profile. Uninstall it there too.</>],
   ["The login does not work", <>Log in with an email address. If you only used Google Play before, go back to the normal game, link an email address there and make the copy again.</>],
   ["Something else is wrong", <><a className="link" href={REPO + "/issues"}>Report the problem on GitHub.</a> Write down your phone model, your Android version and what you saw.</>],
 ];
 const HELP = (g) => [
   ["The game starts, but I see no CBF message", <>The message appears once, the first time you reach the main menu. Look in Settings &gt; Game for the switch. If it is missing, run the installer again and check that it names the right game folder.</>],
-  ["The mod stopped working after a game update", <>Run the installer again, because Steam can put the original files back. If the update changed the game's physics code, you need a new version of the mod.</>],
-  ["It says my run needs a newer version", <>Download the zip again and run the installer over the old one. You keep your settings.</>],
+  ["The mod stopped working after a game update", <>Run the installer again, because Steam can put the original files back. If the update changed the game's physics code, you need a new version of the mod. A message in the main menu tells you when there is one.</>],
+  ["It says my run needs a newer version", <>Restart the game and press <b>Update</b> in the message. If you have version 1.5.0 or older, download the zip again and run the installer over the old one. You keep your settings.</>],
   ["It says my game version differs from the server's", <>Let Steam update Exoracer. Right after an update the server may need some time to catch up.</>],
   ["Something else is wrong", <>Open <K>cbf.log</K>. You find it here: {g.files} Then <a className="link" href={REPO + "/issues"}>report the problem on GitHub</a> and paste the log. Leave out <K>cbf.ini</K>, because it holds your secret key for the leaderboard.</>],
 ];

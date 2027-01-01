@@ -33,7 +33,7 @@ wait_wine() { # the prefix must be idle, or Wine overwrites the file when it exi
 
 if [ "$UNINSTALL" = 1 ]; then
   if [ $NATIVE = 1 ] && ours "$EXE"; then [ -f "$EXE.original" ] || die "the original start program is missing: in Steam use Properties > Installed Files > Verify"; mv -f "$EXE.original" "$EXE"; fi
-  rm -f "$EXE.original" "$GAME/libexocbf.so" "$GAME/version.dll" "$GAME/cbf.log"; [ ! -f "$REG" ] || { wait_wine; edit_reg 0; }
+  rm -f "$EXE.original" "$GAME"/libexocbf.so{,.new} "$GAME"/version.dll{,.old,.new} "$GAME/cbf.log"; [ ! -f "$REG" ] || { wait_wine; edit_reg 0; }
   [ ! -f "$RULE" ] || { echo "Removing $RULE (needs sudo)"; sudo rm -f "$RULE"; sudo udevadm control --reload; }
   echo "ExoCBF removed. Your settings stay in $GAME/cbf.ini"; exit 0
 fi

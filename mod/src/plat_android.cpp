@@ -25,6 +25,13 @@ void start(JavaVM* vm) {
   dir = "/data/user/" + std::to_string(getuid() / 100000) + "/" + pkg + "/files"; mkdir(dir.c_str(), 0771); dir += "/exocbf"; mkdir(dir.c_str(), 0700); dir += "/";
 }
 std::string libDir() { return libs; }
+bool openInstaller() {
+  JNIEnv* e = env(); if (!e || e->PushLocalFrame(16)) return false; bool ok = false;
+  [&] { auto AT = e->FindClass("android/app/ActivityThread"); if (!AT) return; auto app = e->CallStaticObjectMethod(AT, e->GetStaticMethodID(AT, "currentApplication", "()Landroid/app/Application;")); if (!app || e->ExceptionCheck()) return;
+    auto I = e->FindClass("android/content/Intent"); auto in = e->NewObject(I, e->GetMethodID(I, "<init>", "()V")); e->CallObjectMethod(in, e->GetMethodID(I, "setClassName", "(Ljava/lang/String;Ljava/lang/String;)Landroid/content/Intent;"), e->NewStringUTF("exocbf.installer"), e->NewStringUTF("exocbf.installer.Main")); e->CallObjectMethod(in, e->GetMethodID(I, "addFlags", "(I)Landroid/content/Intent;"), 0x10000000);
+    auto C = e->FindClass("android/content/Context"); e->CallVoidMethod(app, e->GetMethodID(C, "startActivity", "(Landroid/content/Intent;)V"), in); ok = !e->ExceptionCheck(); }();
+  if (e->ExceptionCheck()) e->ExceptionClear(); e->PopLocalFrame(nullptr); return ok;
+}
 JNIEnv* env() { JNIEnv* e = nullptr; if (jvm->GetEnv((void**)&e, JNI_VERSION_1_6) != JNI_OK) jvm->AttachCurrentThread(&e, nullptr); return e; }
 }
 
@@ -78,6 +85,7 @@ bool hookEnable(void* t) { auto i = hooks.find(t); if (i == hooks.end()) return 
 bool hookEnableAll() { for (auto& [t, h] : hooks) if (!hookEnable(t)) return false; return true; }
 void hookRemoveAll() { for (auto i = hooks.begin(); i != hooks.end();) i = i->second.on ? std::next(i) : hooks.erase(i); }
 const char* hookError() { return err; }
+bool replaceSelf(const std::string&) { return false; } void cleanOld() {}            // phones: the ExoCBF app does this
 bool hotkey(int) { return false; }                     // phones use the switch in the settings
 }
 #endif

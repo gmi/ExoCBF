@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 
 export const REPO = "https://github.com/gmi/ExoCBF";
-export const VERSION = "1.5.3";
+export const VERSION = "1.5.4";
 export const HOME = import.meta.env.BASE_URL;
 export const GUIDE = HOME + "install/";
 export const SYSTEMS = {

@@ -24,7 +24,7 @@
 #include <thread>
 
 #ifndef MOD_VERSION
-#define MOD_VERSION "1.5.3"
+#define MOD_VERSION "1.5.4"
 #endif
 using MI = const MethodInfo*;
 

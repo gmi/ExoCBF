@@ -49,6 +49,16 @@ void mouseBtn(int b, bool d, int64_t t) {
   std::lock_guard l(mx); for (size_t i = 0; i < binds.size(); i++) if (binds[i].type == 2 && binds[i].code == b) change(i, d, t);
 }
 
+void poll(bool foc, bool (*down)(const Binding&)) {
+  std::lock_guard l(mx); checks++;
+  for (size_t i = 0; i < binds.size(); i++) { bool d = down(binds[i]); if (d != (bool)down_[i] && (!d || foc)) change(i, d, plat::now()); }
+}
+std::atomic<unsigned> checks{0};
+std::string rate() {
+  static unsigned n0; static int64_t t0; unsigned n = checks; int64_t t = plat::now(); std::string r = t0 && n != n0 ? ", keys checked " + std::to_string((int64_t)(n - n0) * plat::freq() / std::max<int64_t>(1, t - t0)) + " times per second" : ""; n0 = n; t0 = t; return r;
+}
+int unityToPs2(int u) { for (auto& k : KEYS) if (k.unity == u) return k.ev <= 53 || k.ev == 57 || k.ev == 58 || k.ev == 86 ? k.ev : -1; return -1; }
+int unityToVk(int u) { for (auto& k : KEYS) if (k.unity == u) return k.vk; return 0; }
 std::string backend() { return back; }
 void setBindings(const std::vector<Binding>& b) {
   std::lock_guard l(mx);

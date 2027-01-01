@@ -14,3 +14,4 @@ android/lib/
 *.p12
 /cbf.ini
 /cbf.log
+tests/win/build/

@@ -135,7 +135,7 @@ port does not accept are played in the real game, and only the real game can ref
 | | Result |
 |---|---|
 | Linux version of the game | 16 levels with 1.5.0, 15 with 1.4.2 and 27 with 1.4.0. The server accepted all of them, with no difference between play and replay |
-| Windows version, under Wine on Linux | 12 levels with 1.5.0, all accepted. Not tried on a real Windows PC yet |
+| Windows version | 12 levels with 1.5.0 under Wine, all accepted. Up to 1.5.5 it often timed presses only 60 times per second on real Windows PCs. 1.5.6 reads the keys in another way, which is tested under Wine but not on a real Windows PC yet |
 | Android version, on a virtual phone | 15 levels with 1.5.0, all accepted. In 84 replays the player was in the same place as on Windows in all 51,829 steps. Not tried on a real phone yet |
 | Community levels | a run with its level file is accepted. Wrong, broken and missing level files are refused |
 | Android at 120 Hz | 5 levels at about 120 frames per second, all accepted. Measured on a virtual phone |

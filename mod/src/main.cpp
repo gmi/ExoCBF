@@ -24,7 +24,7 @@
 #include <thread>
 
 #ifndef MOD_VERSION
-#define MOD_VERSION "1.5.5"
+#define MOD_VERSION "1.5.6"
 #endif
 using MI = const MethodInfo*;
 
@@ -81,7 +81,8 @@ static void toast(const std::string& s) {
 #include "ui.inc"
 
 // ---- client: one run -----------------------------------------------------------------------------------------
-struct Run { bool cbf = false, upload = false, wasOk = false, held = false; std::string id, why; uint32_t ticks = 0; int mismatch = 0; std::vector<char> late;
+struct Run { bool cbf = false, upload = false, wasOk = false, held = false; std::string id, why; uint32_t ticks = 0, timed = 0, followed = 0;      // timed: changes of the jump button the mod saw itself. followed: only the game saw them, 60 times per second
+  int mismatch = 0; std::vector<char> late;
   int64_t winEnd = 0, minLag = INT64_MAX; int lagN = 0; std::vector<Event> ev; };
 static Run run; static std::map<std::string, Run> finished; static void* gs; static uint32_t splitTicks;
 static bool inGsStep, inputSeen, overUi;
@@ -135,7 +136,7 @@ static void hRestart(void* g, MI m) {
     if (at<int>(ctx, F.ctxOrigin) == 17) { run.upload = false; run.why = "editor"; }
     auto p = il2::invoke(C.persistent, level, nullptr); if (p && *(bool*)(p + 1)) { run.upload = false; run.why = "this level uses saved variables, the server can not replay it"; }
   }
-  input::setActive(run.cbf);
+  input::setActive(run.cbf); input::rate();
   if (cfg.enabled && no) logf("CBF off for this run: %s", no);
 }
 
@@ -180,8 +181,8 @@ static void clientTick(sim::StepFn orig, void* game, float dt, bool partial, MI 
     for (char d : late) put(0, d);
     // A change the capture did not see comes from a device it does not know (gamepad): follow the game's own input at once. Shortly after
     // a captured change the two may differ for a moment, so wait a few ticks then.
-    if (polled != cur && presses.empty() && (run.mismatch >= 3 || now - lastEvent > plat::freq() / 5)) { put(0, polled); run.mismatch = 0; FOLLOW(polled); }
-    for (auto& p : presses) if (!(p.down && p.mouse && overUi)) put(end > start && p.qpc > start ? (uint32_t)std::min<int64_t>(65535, (p.qpc - start) * 65536 / (end - start)) : 0, p.down);
+    if (polled != cur && presses.empty() && (run.mismatch >= 3 || now - lastEvent > plat::freq() / 5)) { put(0, polled); run.mismatch = 0; run.followed++; FOLLOW(polled); }
+    for (auto& p : presses) if (!(p.down && p.mouse && overUi)) run.timed++, put(end > start && p.qpc > start ? (uint32_t)std::min<int64_t>(65535, (p.qpc - start) * 65536 / (end - start)) : 0, p.down);
     run.mismatch = cur != polled ? run.mismatch + 1 : 0;
   }
   run.wasOk = ok;
@@ -229,7 +230,8 @@ static void hEnding(void* g, MI m) {
   if (!run.cbf) return oEnding(g, m);
   rememberCbf(run.id); { Flag f(at<bool>(g, F.gsAutorunActive)); oEnding(g, m); }
   if (auto lr = at<void*>(g, F.gsLocalRun)) { at<bool>(lr, F.lrAutorun) = true; at<int>(lr, F.lrUpload) = 2; }
-  logf("CBF run finished: %u ticks, %zu inputs, %u split ticks", run.ticks, run.ev.size(), splitTicks); splitTicks = 0;
+  logf("CBF run finished: %u ticks, %zu inputs (%u timed by the mod, %u only seen by the game), %u split ticks%s", run.ticks, run.ev.size(), run.timed, run.followed, splitTicks, input::rate().c_str()); splitTicks = 0;
+  static bool told; if (!told && run.followed >= 6 && run.followed > run.timed) { told = true; toast("CBF could not time your presses in this run. That is normal for a gamepad, otherwise please report it"); }
   finished[run.id] = run;
 }
 static void (*oUpload)(void*, void*, void*, bool, void*, MI);

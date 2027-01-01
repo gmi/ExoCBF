@@ -18,6 +18,7 @@ void setActive(bool on);                               // capture only while a C
 void setFocused(bool on);                              // Linux, macOS: told by the game every frame
 std::vector<Press> take(int64_t untilQpc);             // events up to that time, in order
 bool held(bool includeMouse);
+std::string rate();                                     // for the log: how often the keys are checked, empty if the system reports them by itself
 int64_t lastEvent();                                   // time of the last captured change, 0 = none yet
 std::string backend();                                 // human readable, for the log
 bool isWine();

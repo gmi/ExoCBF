@@ -18,7 +18,7 @@ const CHECK = [
 ];
 const TESTED = [
   ["Linux version of the game", "16 levels with version 1.5.0, 15 with 1.4.2 and 27 with 1.4.0. The server accepted all of them. Twelve real key presses arrived within 0.1 ms, before the mod rounds them to 480 per second."],
-  ["Windows version", "12 levels with version 1.5.0, under Wine on Linux. The server accepted all of them. Nobody has tried it on a Windows PC yet."],
+  ["Windows version", "12 levels with version 1.5.0, under Wine on Linux. The server accepted all of them. Up to 1.5.5 it often timed presses only 60 times per second on real Windows PCs. Version 1.5.6 should fix that, but I could only test it under Wine."],
   ["Android version (beta)", "15 levels with version 1.5.0 on a virtual phone. The server accepted all of them. In 84 replays the player was in the same place as on Windows in every step. Nobody has tried it on a real phone yet, or with an existing account."],
   ["Mac version", "Built, but nobody has started it on a Mac. If you try it, please report what happens."],
 ];

@@ -8,7 +8,7 @@ import firstPhone from "./img/android-first-launch.webp";
 const K = ({ children }) => <code className="rounded bg-dusk px-1.5 py-0.5 text-[0.94em] break-words">{children}</code>;
 const GUIDES = {
   windows: {
-    note: "I tested this version under Wine on Linux. Nobody has tried it on a Windows PC yet, so tell me if a step does not match what you see.",
+    note: "I can only test this version under Wine on Linux, so tell me if a step does not match what you see.",
     steps: [
       ["Unpack the zip", <>Right-click <K>ExoCBF-windows.zip</K> in your Downloads folder and choose <b>Extract All</b>. The installer can't work from inside the zip.</>],
       ["Close Exoracer", <>Steam can stay open.</>],

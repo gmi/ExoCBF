@@ -5,14 +5,15 @@ namespace input {
 static std::atomic<int> evdevs{0}; static DWORD hookThread; static HHOOK hk, hm; constexpr UINT MSG_UPDATE = WM_APP + 1;
 bool isWine() { static bool w = GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "wine_get_version") != nullptr; return w; }
 static bool focused() { DWORD pid = 0; GetWindowThreadProcessId(GetForegroundWindow(), &pid); return pid == GetCurrentProcessId(); }
-void changed() { if (hookThread) PostThreadMessageW(hookThread, MSG_UPDATE, 0, 0); }
+static HANDLE wake;
+void changed() { if (hookThread) PostThreadMessageW(hookThread, MSG_UPDATE, 0, 0); if (wake) SetEvent(wake); }
 void setFocused(bool) {} bool hotkey(int) { return false; } bool keyDown(int) { return false; }
 
-// ---- hooks: Windows, and the fallback under Wine -----------------------------------------------------------
-// On Windows the callback runs as soon as the driver delivers the event, so "now" is the event time. Under Wine the
-// callback is delayed until the game pumps X11/Wayland events, but the event carries the server's millisecond time.
+// ---- hooks: the fallback under Wine ---------------------------------------------------------------------------
+// Only under Wine. Real Windows often does not call a hook for a program that also reads the keyboard as raw input, and Unity does that. There the
+// keys are checked instead, see below. The callback is delayed until the game pumps X11/Wayland events, but the event carries the server's millisecond time.
 static int64_t hookTime(DWORD ms) {
-  int64_t n = plat::now(); if (!isWine()) return n;
+  int64_t n = plat::now();
   DWORD age = GetTickCount() - ms; return age < 1000 ? n - (int64_t)age * plat::freq() / 1000 : n;
 }
 static LRESULT CALLBACK kbProc(int c, WPARAM w, LPARAM l) {
@@ -43,6 +44,25 @@ static void hookLoop() {
   while (GetMessageW(&m, nullptr, 0, 0) > 0) if (m.message == MSG_UPDATE) update();
 }
 
+// ---- Windows: ask for the state of the keys 1000 to 2000 times per second, more often than the 480 Hz grid ---
+// The state is the one Windows keeps for all programs. It changes as soon as the driver reports the key, whatever the game is doing.
+static std::atomic<HKL> layout{nullptr};
+static bool keyIsDown(const Binding& b) {
+  int vk = 0;
+  if (b.type == 1) {                                     // Unity's keys are places on the keyboard: on a French one its "Q" is the key that types an A
+    int sc = unityToPs2(b.code); vk = sc > 0 ? (int)MapVirtualKeyExW(sc, MAPVK_VSC_TO_VK_EX, layout) : 0; if (!vk) vk = unityToVk(b.code);
+  } else if (b.type == 2 && b.code >= 0 && b.code < 5) { bool swap = GetSystemMetrics(SM_SWAPBUTTON) != 0; vk = b.code == 0 ? (swap ? VK_RBUTTON : VK_LBUTTON) : b.code == 1 ? (swap ? VK_LBUTTON : VK_RBUTTON) : b.code == 2 ? VK_MBUTTON : b.code == 3 ? VK_XBUTTON2 : VK_XBUTTON1; }
+  return vk && (GetAsyncKeyState(vk) & 0x8000);
+}
+static void pollLoop() {
+  SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL); HANDLE t = CreateWaitableTimerExW(nullptr, nullptr, 2 /* high resolution, Windows 10 1803 */, TIMER_ALL_ACCESS);
+  for (;;) {
+    if (!active) { WaitForSingleObject(wake, 200); layout = GetKeyboardLayout(GetWindowThreadProcessId(GetForegroundWindow(), nullptr)); continue; }
+    poll(focused(), keyIsDown);
+    LARGE_INTEGER d; d.QuadPart = -5000; if (t && SetWaitableTimer(t, &d, 0, nullptr, nullptr, FALSE)) WaitForSingleObject(t, 20); else Sleep(1);      // 0.5 ms. Unity has already set the system's timer to 1 ms
+  }
+}
+
 // ---- evdev: Linux kernel timestamps (microseconds), read through Wine's unix path ----------------------------
 struct EvTime { int64_t sec, usec; uint16_t type, code; int32_t value; };
 static int64_t realToQpc(int64_t us) {                 // CLOCK_REALTIME -> QPC, re-measured every second
@@ -70,9 +90,13 @@ static void openEvdev() {
 }
 
 void start() {
-  if (isWine()) openEvdev();
-  back = evdevs ? "Linux evdev, microsecond timestamps (" + std::to_string(evdevs) + " devices)" : isWine() ? "Wine hook, 1 ms timestamps" : "Windows low-level hook";
-  std::thread(hookLoop).detach(); logf("input backend: %s", back.c_str());
+  bool check = !isWine();
+#ifdef CBF_SELFTEST
+  check |= plat::env("EXO_CBF_INPUT") == "check";
+#endif
+  if (!check) openEvdev();
+  back = evdevs ? "Linux evdev, microsecond timestamps (" + std::to_string(evdevs) + " devices)" : check ? "Windows key state" : "Wine hook, 1 ms timestamps";
+  if (check) { wake = CreateEventW(nullptr, FALSE, FALSE, nullptr); std::thread(pollLoop).detach(); } else std::thread(hookLoop).detach(); logf("input backend: %s", back.c_str());
 }
 }
 #endif

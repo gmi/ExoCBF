@@ -82,6 +82,7 @@ def collect():
     try: st = json.loads((s.DATA / "stats.json").read_text())
     except (OSError, ValueError): st = {}
     live = up and now - st.get("written", 0) < 60
+    day = [v for h, v in (st.get("hours") or {}).items() if str(h).isdigit() and int(h) > now // 3600 - 24 and isinstance(v, dict)]; o.update(simulator=[sum(v.get(k, 0) for v in day) for k in ("sim", "simno")])      # runs that were accepted without the game, and runs that needed it
     o.update(started=st.get("started") if live else None, engine=bool(live and st.get("engine")), game=str(st.get("game", ""))[:12], storage=st.get("storage", 0), storage_limit=st.get("storage_limit", 0), memory=number("memory.current"), memory_limit=number("memory.max"), cpu=number("cpu.stat", "usage_usec"), disk_free=shutil.disk_usage(s.DATA).free)
     H = st.get("hours", {}); h0 = int(now // 3600); o["hours"] = [dict(t=h * 3600, requests=H.get(str(h), {}).get("requests", 0), refused=H.get(str(h), {}).get("refused", 0)) for h in range(h0 - 47, h0 + 1)]
     o["refused"] = sorted(([k, v[0], v[1]] for k, v in st.get("refused", {}).items()), key=lambda x: -x[2])[:12]

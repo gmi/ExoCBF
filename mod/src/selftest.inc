@@ -89,6 +89,23 @@ static void openMenu() { auto D = il2::cls(N, "DataController"); auto d = il2::i
       auto sk = il2::cls(N, "StartController"); auto st = il2::invoke(il2::method(sk, "get_Instance", 0), nullptr, nullptr); if (auto lu = at<void*>(st, il2::off(sk, "loadingUI"))) { void* none[] = {nullptr}; il2::invoke(il2::method((Il2CppClass*)((Object*)lu)->klass, "Close", 1), lu, none); }
       bool t; il2::invoke(il2::method(il2::cls(N, "Screens"), "OpenMenu", 0), il2::invoke(C.screensGet, nullptr, nullptr), nullptr, &t); logf("selftest: menu opened, threw %d", t); }
 static void offFrame() { static int n; if (++n == 60) { C.dataGet = il2::method(il2::cls(N, "DataController"), "get_Instance", 0); openMenu(); } auto al = il2::invoke(C.alertGet, nullptr, nullptr); static int seen, k; if (seen != alerts) { seen = alerts; k = 0; } if (al && alerts && ++k > 20) { static auto cg = il2::cls("UnityEngine", "CanvasGroup"), an = il2::cls(N, "AnimController"); void* t = ui::transform(ui::go(at<void*>(al, il2::off((Il2CppClass*)al->klass, "buttonContainer")))); for (int i = 0; i < 2; i++) if (void* q = ui::parent(t)) t = q; for (void* x : ui::all(ui::go(t), an)) il2::invoke(il2::method(an, "Stop", 0), x, nullptr); for (void* c : ui::all(ui::go(t), cg)) { float one = 1; void* a[] = {&one}; il2::invoke(il2::method(cg, "set_alpha", 1), c, a); } } }
+static void openBoard() { auto gc = il2::cls(N, "GameScreen"); auto ui = at<void*>(gs, il2::off(gc, "runBrowserUI")); auto dc = il2::cls(N, "RunBrowserData"); auto data = il2::newObject(dc); bool t;
+    auto D = il2::cls(N, "DataController"); auto d = il2::invoke(C.dataGet, nullptr, nullptr);
+    for (auto [f, k] : {std::pair{"<User>k__BackingField", "User"}, {"<UserFriendship>k__BackingField", "UserFriendship"}, {"<CurrentSeason>k__BackingField", "Season"}, {"<ServerConstants>k__BackingField", "ServerConstants"}}) { int o = il2::off(D, f); if (d && !at<void*>(d, o)) { auto c = il2::cls(N, k); auto x = il2::newObject(c); il2::invoke(il2::method(c, ".ctor", 0), x, nullptr); il2::setRef(d, o, x); } }
+    void* a1[] = {at<void*>(gs, F.gsLevel)}; il2::invoke(il2::method(dc, ".ctor", 1), data, a1); bool pg = false; void* a2[] = {data, &pg, nullptr}; il2::invoke(il2::method(il2::cls(N, "RunBrowserUI"), "Open", 3), ui, a2, &t); logf("selftest: leaderboard opened, threw %d", t); }
+// EXO_CBF_BOARD=NAME: opens the leaderboard when a level starts, as player NAME, and logs what the window holds whenever that changes. EXO_CBF_LEVELNAME: what the game would call a community level
+static void watchBoard() {
+  static std::string who = plat::env("EXO_CBF_BOARD"), lastText; static size_t openedFor = (size_t)-1; if (who.empty() || !gs) return;
+  auto gc = il2::cls(N, "GameScreen"); auto rb = at<void*>(gs, il2::off(gc, "runBrowserUI")); auto R = il2::cls(N, "RunBrowserUI"), K = il2::cls(N, "Run"), UK = il2::cls(N, "RunUser"), IK = il2::cls(N, "UserRunItem");
+  static std::string again; if (!own.empty() && own.back().id != again && !at<bool>(rb, F.rbOpen)) { again = own.back().id; logf("selftest: BOARD opened again after the finish"); openBoard(); }
+  if (opened && openedFor != cur && plat::ms() - opened > 700) { openedFor = cur; openBoard(); if (auto u = user()) il2::setRef(u, F.uName, il2::str(who)); if (auto n = plat::env("EXO_CBF_LEVELNAME"); !n.empty()) { void* lv = at<void*>(gs, F.gsLevel); il2::setRef(lv, il2::off((Il2CppClass*)((Object*)lv)->klass, "levelName"), il2::str(n)); il2::setRef(lv, il2::off((Il2CppClass*)((Object*)lv)->klass, "authorDisplayName"), il2::str("Test Author")); } }
+  static const int oT = il2::off(K, "time"), oP = il2::off(K, "platform"), oU = il2::off(K, "user"), oN = il2::off(UK, "displayName"), oG = il2::off(R, "globalRuns"), oI = il2::off(R, "globalUserRunItem"), oR = il2::off(IK, "<Run>k__BackingField"), oPos = il2::off(IK, "position");
+  auto row = [&](void* r) { void* u = at<void*>(r, oU); return (u ? il2::utf8(at<Il2CppString*>(u, oN)) : "?") + " " + std::to_string(at<int64_t>(r, oT)) + " platform " + (at<bool>(r, oP) ? std::to_string(at<int>(r, oP + 4)) : "none"); };
+  std::string o = std::string(at<bool>(rb, F.rbOpen) ? "open" : "closed") + (cbfBoard ? " CBF" : " official"); void* cv = at<void*>(rb, oG); static const int oV = il2::off((Il2CppClass*)((Object*)cv)->klass, "value"); void* v = at<void*>(cv, oV);
+  if (v) { void* l = at<void*>(v, il2::off((Il2CppClass*)((Object*)v)->klass, "runs")); if (l) { int n = at<int>(l, 0x18); void* arr = at<void*>(l, 0x10); o += " [" + std::to_string(n) + "]"; for (int i = 0; i < n && i < 6; i++) o += " | " + row(at<void*>(arr, 0x20 + 8 * i)); } } else o += " loading";
+  void* it = at<void*>(rb, oI); void* mr = at<void*>(it, oR); o += mr ? " || own row: " + row(mr) + " position " + std::to_string(at<int>(it, oPos)) : " || no own row";
+  if (o != lastText) { lastText = o; logf("selftest: BOARD %s", o.c_str()); }
+}
 static void frame() {
 #ifdef __ANDROID__
   openPhoneSettings();
@@ -117,10 +134,7 @@ static void frame() {
     { void* cv = ui::go(ui::parent(ui::parent(ui::transform(ui::go(at<void*>(gs, il2::off(gc, "runBrowserUI"))))))); logf("selftest: settings windows in the whole UI: %zu, leaderboard windows: %zu", ui::all(cv, k).size(), ui::all(cv, il2::cls(N, "RunBrowserUI")).size()); }
     std::string o; dumpTree(ui::transform(ui::go(at<void*>(sl, il2::off(k, "gameGo")) ? at<void*>(sl, il2::off(k, "gameToggle")) : sl)), 0, o); o += "---- gameGo\n"; dumpTree(ui::transform(at<void*>(sl, il2::off(k, "gameGo"))), 0, o);
     auto rb = at<void*>(gs, il2::off(gc, "runBrowserUI")); o += "---- runbrowser\n"; dumpTree(ui::transform(ui::go(rb)), 0, o); plat::write(plat::gameDir() + "tree.txt", o); } k10 = d10;
-  static bool k9; bool d9 = keyState(VK_F9) & 0x8000; if (d9 && !k9 && gs) { auto gc = il2::cls(N, "GameScreen"); auto ui = at<void*>(gs, il2::off(gc, "runBrowserUI")); auto dc = il2::cls(N, "RunBrowserData"); auto data = il2::newObject(dc); bool t;
-    auto D = il2::cls(N, "DataController"); auto d = il2::invoke(C.dataGet, nullptr, nullptr);
-    for (auto [f, k] : {std::pair{"<User>k__BackingField", "User"}, {"<UserFriendship>k__BackingField", "UserFriendship"}, {"<CurrentSeason>k__BackingField", "Season"}, {"<ServerConstants>k__BackingField", "ServerConstants"}}) { int o = il2::off(D, f); if (d && !at<void*>(d, o)) { auto c = il2::cls(N, k); auto x = il2::newObject(c); il2::invoke(il2::method(c, ".ctor", 0), x, nullptr); il2::setRef(d, o, x); } }
-    void* a1[] = {at<void*>(gs, F.gsLevel)}; il2::invoke(il2::method(dc, ".ctor", 1), data, a1); bool pg = false; void* a2[] = {data, &pg, nullptr}; il2::invoke(il2::method(il2::cls(N, "RunBrowserUI"), "Open", 3), ui, a2, &t); logf("selftest: leaderboard opened, threw %d", t); } k9 = d9;
+  static bool k9; bool d9 = keyState(VK_F9) & 0x8000; if (d9 && !k9 && gs) openBoard(); k9 = d9; watchBoard();
   if (opened) for (auto w : {"rejected", "could not be uploaded", "missing", "not uploaded", "does not know"}) if (lastToast.find(w) != std::string::npos) { std::string t = lastToast; lastToast.clear(); done(t.c_str()); return; }
   if (opened && plat::ms() - opened > (plans[cur].in.empty() ? 600000 : 40000)) { opened = 0; done("TIMEOUT"); return; }
   if (wait == 40) { int en = 0; void* a[] = {&en}; auto lc = il2::cls(N, "Localization"); auto get = il2::method(lc, "get_Instance", 0); il2::invoke(il2::method(lc, "Initialize", 1), get ? il2::invoke(get, nullptr, nullptr) : nullptr, a); il2::missing.clear(); }
@@ -137,6 +151,33 @@ static void frame() {
   if (++wait >= 60 && wait < (1 << 29) && plat::ms() - since >= 1500) { wait = 1 << 29; opened = plat::ms(); next = 0; down = false; int i = 0, o = 8; void* a[] = {&i, &o}; bool t; auto s = il2::invoke(il2::method(il2::cls(N, "StartController"), "get_Instance", 0), nullptr, nullptr); logf("selftest: open %s", plans[cur].id.c_str()); { auto k = il2::cls(N, "StartController"); auto ui = at<void*>(s, il2::off(k, "loadingUI")); void* none[] = {nullptr}; if (ui) il2::invoke(il2::method((Il2CppClass*)((Object*)ui)->klass, "Close", 1), ui, none); }
     il2::invoke(loadTut, s, a, &t); if (t) logf("selftest: open threw"); }
 }
+// EXO_CBF_TRACE=2 in server mode: the complete state after every tick as text, to compare the C++ port (sim/) with. Windows build only, the offsets are those of its engine
+static std::string dumpText; static uint64_t dumpShapes;
+static std::string hx(float f) { char b[40]; snprintf(b, 40, "%a", f); return b; }
+static void dumpTick(void* game, void* ch, uint32_t tick) {
+#ifdef _WIN32
+  static const bool on = plat::env("EXO_CBF_TRACE") == "2"; if (!on) return; auto& o = dumpText; char b[256]; auto raw = [&](void* p, int from, int to) { static const char* H = "0123456789abcdef"; for (int i = from; i < to; i++) { uint8_t v = at<uint8_t>(p, i); o += H[v >> 4]; o += H[v & 15]; } };
+  if (tick <= 1) { o.clear(); dumpShapes = 0; }
+  snprintf(b, 256, "T %u %a %d %a %d\n", tick, at<double>(game, sim::O.time), at<int>(game, sim::O.logicState), at<float>(game, sim::O.logicStateDuration), (int)at<bool>(at<void*>(game, sim::O.inputState), sim::O.jump)); o += b;
+  static const auto isize = (int32_t (*)(void*))plat::symbol("il2cpp_class_instance_size"); auto size = [](void* p) { return isize(((Object*)p)->klass); };
+  if (ch) { o += "C "; raw(ch, 0x20, size(ch)); o += "\n"; }
+  void* list = at<void*>(game, sim::O.entities); for (int i = 0; i < at<int>(list, 0x18); i++) { void* e = at<void*>(at<void*>(list, 0x10), 0x20 + 8 * i); if (!e) continue; snprintf(b, 256, "E %d %s %d ", i, il2::className(e), at<int>(e, 0x20)); o += b; for (int k : {0x24, 0x28, 0x2C, 0x30, 0x34}) o += hx(at<float>(e, k)) + " "; raw(e, 0xA0, size(e)); o += "\n"; }
+  // the world of the physics engine, found through the character's Rigidbody2D
+  static const int bo = ch ? il2::off((Il2CppClass*)((Object*)ch)->klass, "body") : 0; void* rb = ch && bo ? at<void*>(ch, bo) : nullptr; void* nb = rb ? at<void*>(rb, 0x10) : nullptr; void* body = nb ? at<void*>(nb, 0x70) : nullptr; void* w = body ? at<void*>(body, 0x58) : nullptr;
+  if (w) { std::string sh; int bi = 0; uint64_t h = 14695981039346656037ull; for (void* q = at<void*>(w, 0x19370); q; q = at<void*>(q, 0x68), bi++) {
+      if (at<int>(q, 0)) { snprintf(b, 256, "B %d %d%s ", bi, at<int>(q, 0), q == body ? " *" : " -"); o += b; for (int k : {0xC, 0x10, 0x14, 0x18, 0x40, 0x44, 0x48}) o += hx(at<float>(q, k)) + " "; snprintf(b, 256, "%x\n", at<uint16_t>(q, 4)); o += b; }
+      for (void* f = at<void*>(q, 0x70); f; f = at<void*>(f, 0x18)) { void* s = at<void*>(f, 0x28); int t = at<int>(s, 8); snprintf(b, 256, "F %d body%d col%d type%d sensor%d ", bi, at<int>(q, 0), at<int>(at<void*>(f, 0x68), 8), t, at<uint8_t>(f, 0x62)); sh += b; sh += "r" + hx(at<float>(s, 12)) + " f" + hx(at<float>(f, 0x30)) + " at " + (at<int>(q, 0) ? std::string("- -") : hx(at<float>(q, 0xC)) + " " + hx(at<float>(q, 0x10))) + " :"; int n = t == 0 ? 1 : t == 1 ? 2 : t == 2 ? at<int>(s, 0x98) : at<int>(s, 0x18); char* v = t == 0 || t == 1 ? (char*)s + 0x10 : t == 2 ? (char*)s + 0x18 : at<char*>(s, 0x10); for (int k = 0; k < n; k++) sh += " " + hx(at<float>(v, 8 * k)) + "," + hx(at<float>(v, 8 * k + 4)); sh += "\n"; } }
+    for (char c : sh) h = (h ^ (uint8_t)c) * 1099511628211ull; if (h != dumpShapes) { dumpShapes = h; o += "S " + std::to_string(std::count(sh.begin(), sh.end(), '\n')) + "\n" + sh; } }
+  static const int vo = il2::off(il2::cls(N, "Game"), "variables"), ro = il2::off(il2::cls(N, "Game"), "runningScripts"); if (void* d = at<void*>(game, vo)) if (void* en = at<void*>(d, 0x18)) for (int i = 0; i < at<int>(d, 0x20); i++) { char* e = (char*)en + 0x20 + 24 * i; if (at<int>(e, 0) < 0) continue; if (void* v = at<void*>(e, 16)) { o += "V " + std::to_string(at<int>(e, 8)) + " "; raw(v, 0x10, size(v)); o += "\n"; } }
+  if (void* r = at<void*>(game, ro)) o += "R " + std::to_string(at<int>(r, 0x18)) + "\n";
+#endif
+}
+// For these dumps any replay will do: only its first frame is read, and the run is as long as the input file says
+static bool (*oReadFrame)(void*, void*, MI); static bool (*oEnded)(void*, MI);
+static bool hReadFrame(void* v, void* snap, MI m) { return sv.loaded && sv.tick > 0 ? true : oReadFrame(v, snap, m); }
+static bool hEnded(void* r, MI m) { return sv.loaded ? sv.tick >= sv.ticks : oEnded(r, m); }
+static bool hookDump() { return plat::env("EXO_CBF_TRACE") != "2" || (hook(il2::method(il2::cls(N, "ReplayValidatorScreen"), "ReadReplayFrame", 1), (void*)hReadFrame, (void**)&oReadFrame, "ReadReplayFrame") && hook(il2::method(il2::cls(N, "Replay"), "IsEnded", 0), (void*)hEnded, (void**)&oEnded, "Replay.IsEnded")); }
+static void writeDump(const std::string& p) { if (!dumpText.empty()) plat::write(p, dumpText); dumpText.clear(); }
 static std::string ctrace;                               // client side trace in the format of the server's EXO_CBF_TRACE
 static bool panelOpen(); static bool menuTest();
 static void diag(void* game) {

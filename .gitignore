@@ -12,3 +12,5 @@ build-android-selftest/
 android/build/
 android/lib/
 *.p12
+/cbf.ini
+/cbf.log

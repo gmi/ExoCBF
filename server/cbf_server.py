@@ -9,14 +9,14 @@ ExoCBF version.dll in server mode; see Validator below.
   cbf_server.py players                    list players         cbf_server.py ban|unban PLAYERID
   cbf_server.py levels                     list level files     cbf_server.py pin-level LEVELID VERSION HASH
 """
-import base64, collections, gzip, hashlib, http.client, ipaddress, json, os, re, secrets, shutil, signal, socket, sqlite3, struct, subprocess, sys, threading, time, unicodedata
+import base64, collections, gzip, hashlib, http.client, ipaddress, json, os, re, resource, secrets, shutil, signal, socket, sqlite3, struct, subprocess, sys, threading, time, unicodedata, zlib
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 CFG = {k: os.environ.get("CBF_" + k.upper(), v) for k, v in dict(
-    data="/var/lib/exo-cbf", game="/opt/exo-cbf/game", host="127.0.0.1", port="8787", socket="", validator_port="18787", idle_seconds="90", trust_proxy="0", rate="1", max_disk_mb="5120").items()}
+    data="/var/lib/exo-cbf", game="/opt/exo-cbf/game", host="127.0.0.1", port="8787", socket="", validator_port="18787", idle_seconds="90", trust_proxy="0", rate="1", max_disk_mb="5120", sim=str(Path(__file__).resolve().parent / "sim")).items()}
 DATA, GAME = Path(CFG["data"]), Path(CFG["game"])
 MAX_LEVEL = 8 << 20; MAX_REPLAY = 16 << 20; MAX_BODY = MAX_LEVEL + MAX_REPLAY + (2 << 20); MAX_TICKS = 60 * 60 * 15; MAX_EVENTS = 200_000; REPLAY_VERSION = 20
 ID = re.compile(r"[A-Za-z0-9_-]{1,64}\Z")
@@ -27,6 +27,8 @@ create table if not exists players(id integer primary key, name text not null, t
 create table if not exists runs(id text primary key, player integer not null references players(id), level text not null, version integer not null, claimed integer not null,
   time integer, status text not null, error text, level_hash text not null, events_hash text not null, ticks integer, inputs integer, details text, created real not null);
 create index if not exists runs_board on runs(level, version, status, time);
+create table if not exists news(id integer primary key autoincrement, run text not null, level text not null, version integer not null, level_name text not null, player text not null,
+  time integer not null, rank integer not null, best integer, created real not null);
 create table if not exists levels(level text not null, version integer not null, hash text not null, pinned integer not null default 0, first_seen real not null, primary key(level, version, hash));
 """
 
@@ -35,6 +37,7 @@ def setup_db():
     has = lambda t: [r["name"] for r in c.execute(f"pragma table_info({t})")]
     if "tries" not in has("runs"): c.execute("alter table runs add column tries integer not null default 0")
     if "client" not in has("runs"): c.execute("alter table runs add column client text not null default ''")             # system and mod version, e.g. "linux 1.5.1"
+    if "level_name" not in has("runs"): c.execute("alter table runs add column level_name text not null default ''")      # what the player's game calls the level, only for the message on Discord
     if "seen" not in has("players"): c.execute("alter table players add column seen real not null default 0")
     return c
 def db():
@@ -191,6 +194,46 @@ class Validator:
         with self.lock:
             if self.alive() and time.time() - self.used > float(CFG["idle_seconds"]): self.stop()
 
+class Simulator:
+    """The C++ port of the game's physics and scripts. Much faster than the game, and there is one build for each system, because their maths differ in the last digit.
+    It only ever says yes: a run that it does not accept, or can not judge, is checked in the real game."""
+    ORDERS = range(int(os.environ.get("CBF_SIM_ORDERS", "16")))        # the real game is not always the same: what was played before decides which of two edges is touched first. These are different pasts
+    def __init__(self): self.dir = Path(CFG["sim"])
+    def check(self, r, system, game):
+        """Returns (details, None) if the run is valid, otherwise (None, why not)."""
+        builds = [b for b in dict.fromkeys((system, "windows")) if (self.dir / f"sim-{b}").is_file()]      # Windows last: it is what the real game on this server would say
+        if not builds: return None, "no simulator"
+        try: known = (self.dir / "GAME").read_text().split()
+        except OSError: known = []
+        if VALIDATOR.game_hash not in known: return None, "the simulator was made for another version of the game"
+        tmp = DATA / "jobs" / (r["id"] + ".replay"); why = ""; end = time.time() + 40; seen = {}
+        try:
+            tmp.write_bytes(gzip.decompress(run_file(r["id"], ".replay.gz").read_bytes())); level = str(level_file(r["level"], r["version"], r["level_hash"])) if r["level_hash"] != "none" else "-"
+            args = ["--level", level, "--id", f"{r['level']}-{r['version']}", "--game", str(game), "--events", str(run_file(r["id"], ".events")), "--replay", str(tmp)]
+            for order in self.ORDERS:
+                for b in list(builds):
+                    if time.time() > end: return None, why or "too slow"
+                    j, err = self.once(b, args + ["--order", str(order)], r)
+                    if not err: return dict(j, system=b, order=order), None
+                    why = why or f"{b}: {err}"
+                    if j is not None: seen.setdefault(b, []).append(j)
+                    if j is None or len(seen[b]) == 4 and all(x == j for x in seen[b]): builds.remove(b)      # it can not judge this run, or the order makes no difference in it
+            return None, why
+        except (OSError, ValueError, KeyError, EOFError, zlib.error) as e: return None, "simulator: " + type(e).__name__
+        finally: tmp.unlink(missing_ok=True)
+    def once(self, system, args, r):
+        def limits():
+            resource.setrlimit(resource.RLIMIT_CPU, (10, 11)); resource.setrlimit(resource.RLIMIT_AS, (1 << 30, 1 << 30)); resource.setrlimit(resource.RLIMIT_FSIZE, (0, 0)); resource.setrlimit(resource.RLIMIT_CORE, (0, 0)); resource.setrlimit(resource.RLIMIT_NOFILE, (32, 32))
+        try: p = subprocess.run([str(self.dir / f"sim-{system}"), "check", *args], stdin=subprocess.DEVNULL, capture_output=True, timeout=20, env={"LANG": "C"}, cwd="/", preexec_fn=limits)
+        except subprocess.SubprocessError as e: return None, type(e).__name__
+        if p.returncode not in (0, 3): return None, f"stopped with {p.returncode}"
+        try: j = json.loads(p.stdout)
+        except ValueError: j = None
+        if not isinstance(j, dict): return None, "an answer that makes no sense"
+        if p.returncode == 3: return None, "not supported: " + str(j.get("unsupported", ""))[:200]
+        if any(type(j.get(k)) is not int for k in ("time", "ticks", "claimedTicks", "unusedInputs", "differences", "badRevives")) or j.get("loaded") is not True or type(j.get("replayEndedBeforeFinish")) is not bool: return None, "an incomplete answer"
+        return j, judge(j, j, r["claimed"], r["ticks"]) or ("the replay file does not match the inputs" if j["differences"] else None) or ("not as long as the run" if not j["ticks"] == j["claimedTicks"] == r["ticks"] else None)
+
 def judge(res, det, claimed, ticks):
     """The verdict on one replay: None = accepted, otherwise the reason."""
     if res.get("error"): return "the server could not replay the run"
@@ -203,7 +246,7 @@ def judge(res, det, claimed, ticks):
     return None
 
 class Worker(threading.Thread):
-    def __init__(self, validator): super().__init__(daemon=True); self.v = validator; self.wake = threading.Event()
+    def __init__(self, validator): super().__init__(daemon=True); self.v = validator; self.sim = Simulator(); self.wake = threading.Event()
     def run(self):
         c = db(); cleaned = 0
         # A run that was being replayed when the server went down gets one more chance. Without the limit, a run that crashes the server would do so for ever.
@@ -223,7 +266,7 @@ class Worker(threading.Thread):
                 print("validator error:", repr(e), flush=True); STATS.problem("replay", repr(e)); status, err, t, det = "failed", "server error, please tell the server owner", None, {"exception": repr(e)}
             if STOPPING.is_set(): return                                  # the engine was closed under this run: it is replayed after the restart
             c.execute("update runs set status=?, error=?, time=?, details=? where id=?", (status, err, t, json.dumps(det), r["id"]))
-            if status == "accepted": self.keep_best(c, r)
+            if status == "accepted": self.keep_best(c, r); self.tell(c, r["id"])
             else: self.forget(c, r)
             print(f"run {r['id']} player {r['player']} level {r['level']}-{r['version']}: {status} {err or t} {json.dumps(det)}", flush=True)
     def forget(self, c, r):
@@ -236,10 +279,13 @@ class Worker(threading.Thread):
     def check(self, r):
         ev = run_file(r["id"], ".events").read_bytes(); rep = gzip.decompress(run_file(r["id"], ".replay.gz").read_bytes())
         lf = level_file(r["level"], r["version"], r["level_hash"]).read_bytes() if r["level_hash"] != "none" else b""
+        system = (r["client"] or "windows").split()[0]; fast, why = self.sim.check(r, system, GAME)
+        if fast: STATS.add("sim"); return "accepted", None, fast["time"], dict(fast, by="simulator")
+        STATS.add("simno")
         # The engine itself has tiny contact-order differences between processes, so nobody is rejected on one try.
         for attempt in range(3):
             if attempt == 2: self.v.stop()
-            res, det = self.v.replay(r["id"], r["level"], r["version"], r["claimed"], r["ticks"], ev, rep, lf); det["attempts"] = attempt + 1
+            res, det = self.v.replay(r["id"], r["level"], r["version"], r["claimed"], r["ticks"], ev, rep, lf); det.update(attempts=attempt + 1, by="game", simulator=why)
             err = judge(res, det, r["claimed"], r["ticks"])
             if err is None: return "accepted", None, res["time"], det
         return "rejected", err, None, det
@@ -249,6 +295,18 @@ class Worker(threading.Thread):
         for x in rows[1:]:
             c.execute("update runs set status='superseded' where id=?", (x["id"],))
             for s in (".replay.gz", ".events"): run_file(x["id"], s).unlink(missing_ok=True)
+
+    def tell(self, c, i):
+        """Notes a run that reached the top 10 of its level. cbf_discord.py, a service of its own, reads these notes and posts them: this one has no network."""
+        r = c.execute("select r.*, p.name, p.banned from runs r join players p on p.id=r.player where r.id=?", (i,)).fetchone()
+        if not r or r["status"] != "accepted" or r["banned"]: return
+        n = rank(c, r)
+        if not 1 <= n <= 10: return
+        # the best time before this run, which can be the player's own
+        name = r["level_name"] or (c.execute("select level_name from runs where level=? and version=? and level_name<>'' order by created desc limit 1", (r["level"], r["version"])).fetchone() or [""])[0]      # older versions of the mod do not send it, but maybe another player's did
+        best = c.execute("select min(r.time) from runs r join players p on p.id=r.player where r.level=? and r.version=? and r.level_hash=? and r.status in ('accepted','superseded') and p.banned=0 and r.id<>?", (r["level"], r["version"], r["level_hash"], i)).fetchone()[0]
+        c.execute("insert into news(run, level, version, level_name, player, time, rank, best, created) values(?,?,?,?,?,?,?,?,?)", (i, r["level"], r["version"], name, r["name"], r["time"], n, best, time.time()))
+        c.execute("delete from news where created<?", (time.time() - 7 * 86400,))
 
 def run_file(i, s): return DATA / "runs" / (i + s)
 def level_file(level, version, h): return DATA / "levels" / f"{level}-{version}-{h}.level"
@@ -273,7 +331,7 @@ BOARD = """select r.*, p.name, p.info from runs r join players p on p.id=r.playe
 def run_json(r):
     i = json.loads(r["info"])
     u = dict(id=f"cbf-{r['player']}", displayName=r["name"], clubName=None, **{k: i.get(k) or "default" for k in ("playerIcon", "skin", "gliderSkin", "hookSkin", "trail", "secondaryTrail")}, country=i.get("country", 0))
-    return dict(id=r["id"], user=u, levelId=r["level"], levelVersion=r["version"], country=i.get("country", 0), time=r["time"], serverTime=r["time"], lapTimes=[], date=datetime.fromtimestamp(r["created"], timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), platform=16, **{"global": True})
+    return dict(id=r["id"], user=u, levelId=r["level"], levelVersion=r["version"], country=i.get("country", 0), time=r["time"], serverTime=r["time"], lapTimes=[], date=datetime.fromtimestamp(r["created"], timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), platform=1 if r["client"].startswith("android") else 16, **{"global": True})      # NyanStudio.Platform: 1 Android, 16 Steam. The game draws a phone or a computer
 def rank(c, r):
     h = canonical(c, r["level"], r["version"])
     if r["level_hash"] != h: return 0
@@ -402,10 +460,12 @@ class Handler(BaseHTTPRequestHandler):
 def level_args(q):
     if not ID.match(q.get("levelId", "")) or not re.fullmatch(r"\d{1,6}", q.get("levelVersion", "")): raise Bad("bad level")
     return q["levelId"], int(q["levelVersion"])
+def clean_text(t, n):
+    # < > would be markup in the game's text labels; categories C and Zl/Zp are control, invisible and direction-changing characters
+    return "".join(x for x in str(t or "")[:200] if x not in "<>" and unicodedata.category(x)[0] != "C" and unicodedata.category(x) not in ("Zl", "Zp")).strip()[:n].strip()
 def clean_info(j):
     s = lambda k: re.sub(r"[^A-Za-z0-9_.-]", "", str(j.get(k) or ""))[:64]
-    # < > would be markup in the game's text labels; categories C and Zl/Zp are control, invisible and direction-changing characters
-    name = "".join(x for x in str(j.get("name") or "")[:200] if x not in "<>" and unicodedata.category(x)[0] != "C" and unicodedata.category(x) not in ("Zl", "Zp")).strip()[:24].strip() or "Player"
+    name = clean_text(j.get("name"), 24) or "Player"
     co = j.get("country"); co = co if isinstance(co, int) and 0 <= co < 400 else 0
     return name, json.dumps(dict(country=co, **{k: s(k) for k in ("playerIcon", "skin", "gliderSkin", "hookSkin", "trail", "secondaryTrail")}))
 def obj(b):
@@ -460,7 +520,7 @@ def take(h, c, p, b):
         if lf and not level_file(level, ver, lh).exists(): LIMITS.hit(("lvl", h.ip()), 60, 3600); level_file(level, ver, lh).write_bytes(lf)
         run_file(rid, ".events").write_bytes(ev); run_file(rid, ".replay.gz").write_bytes(rep)
         c.execute("insert or ignore into levels(level, version, hash, first_seen) values(?,?,?,?)", (level, ver, lh, time.time()))
-        c.execute("insert into runs(id, player, level, version, claimed, status, level_hash, events_hash, ticks, inputs, created, client) values(?,?,?,?,?,'queued',?,?,?,?,?,?)", (rid, p["id"], level, ver, ms, lh, eh, ticks, inputs, time.time(), VALIDATOR.builds[j["gameHash"]] + " " + v[0]))
+        c.execute("insert into runs(id, player, level, version, claimed, status, level_hash, events_hash, ticks, inputs, created, client, level_name) values(?,?,?,?,?,'queued',?,?,?,?,?,?,?)", (rid, p["id"], level, ver, ms, lh, eh, ticks, inputs, time.time(), VALIDATOR.builds[j["gameHash"]] + " " + v[0], clean_text(j.get("levelName"), 48)))
     WORKER.wake.set(); h.send(200, {"runId": rid, "status": "queued"})
 
 def run_status(h, c, q):

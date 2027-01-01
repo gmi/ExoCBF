@@ -24,7 +24,7 @@
 #include <thread>
 
 #ifndef MOD_VERSION
-#define MOD_VERSION "1.5.4"
+#define MOD_VERSION "1.5.5"
 #endif
 using MI = const MethodInfo*;
 
@@ -67,7 +67,7 @@ static struct {
   int gsGame, gsChar, gsLevel, gsLocalRun, gsRunId, gsAutorun, gsAutorunActive, lvId, lvVer, ctxOrigin, ctxParams, ctxSpect, ctxSocket, gpMode;
   int lrId, lrVer, lrLevel, lrTime, lrUpload, lrAutorun, ldSettings, lsControl, cJump, cAlt, cLeft, cRight, aT1, aC1, aT2, aC2, lvDir;
   int dcUser, uName, uCountry, uSkin, uGlider, uHook, uTrail, uTrail2, uIcon;
-  int vsRunData, vsChar, vsGame, rdId, rrCallback7, rrCallback3, rrCallback1, rbTab, rbScope, rbGlobalToggle, rbGlobalDivider, rbFriendsToggle, rbWorld, rbRegion, rbFriends, setModel, menuWide, menuTall, phoneModel;
+  int vsRunData, vsChar, vsGame, rdId, rrCallback7, rrCallback3, rrCallback1, rbTab, rbScope, rbOpen, rbGlobalToggle, rbGlobalDivider, rbFriendsToggle, rbWorld, rbRegion, rbFriends, setModel, menuWide, menuTall, phoneModel;
 } F;
 static struct { Il2CppClass *context, *localData, *cl7, *cl3, *cl1; MI getReplayPath, persistent, toastGet, toastShow, dataGet, cb7, cb3, cb1, timeScale, setFps, isOnline, updateBoard, startValidator, loadLocal, levelPath, openUrl, alertGet, alertOk, alertOpen, screensGet, screenNow, uiFocused, screenFocused, focused; uint32_t boardPin; } C;
 
@@ -106,7 +106,7 @@ static void readBindings(void* level) {
 }
 
 #ifdef CBF_SELFTEST
-namespace selftest { static void feed(void*, int64_t, int64_t, std::vector<Press>&); static void done(const char*); static void frame(); static bool setup(); static void trace(void*); static void onRestart(); static void officialAnswer(void*); static double workMs; }
+namespace selftest { static void feed(void*, int64_t, int64_t, std::vector<Press>&); static void done(const char*); static void frame(); static bool setup(); static void trace(void*); static void onRestart(); static void officialAnswer(void*); static void dumpTick(void*, void*, uint32_t); static void writeDump(const std::string&); static bool hookDump(); static double workMs; }
 #define SELFTEST(x) selftest::x
 #else
 #define SELFTEST(x) (void)0
@@ -249,30 +249,46 @@ static std::string userJson() {
   return "\"name\":" + s(F.uName) + ",\"country\":" + std::to_string(u ? at<int>(u, F.uCountry) : 0) + ",\"playerIcon\":" + s(F.uIcon) + ",\"skin\":" + s(F.uSkin) +
     ",\"gliderSkin\":" + s(F.uGlider) + ",\"hookSkin\":" + s(F.uHook) + ",\"trail\":" + s(F.uTrail) + ",\"secondaryTrail\":" + s(F.uTrail2);
 }
+// Runs that the server has not verified yet. The leaderboard shows them at once, so the player does not have to wait for the server (see withOwn below).
+struct Own { std::string id, level, row, replay; int64_t ms; int country; }; static std::vector<Own> own; static bool boardOld;
+static void forgetOwn(const std::string& id) { std::erase_if(own, [&](Own& o) { return o.id == id; }); boardOld = true; }
+#ifdef __ANDROID__
+static const int PLATFORM = 1;                            // NyanStudio.Platform: 1 Android, 16 Steam. The leaderboard shows a phone or a computer
+#else
+static const int PLATFORM = 16;
+#endif
+static void addOwn(const std::string& id, const std::string& level, int ver, int64_t ms, const std::string& replay) {
+  auto u = user(); auto s = [&](int o) { std::string t = u ? il2::utf8(at<Il2CppString*>(u, o)) : ""; return jsonStr(t.empty() ? "default" : t); };      // as the server does it
+  int country = u ? at<int>(u, F.uCountry) : 0; std::string t = std::to_string(ms), name = u ? il2::utf8(at<Il2CppString*>(u, F.uName)) : "";
+  char date[40]; time_t now = std::time(nullptr); std::strftime(date, sizeof date, "%Y-%m-%dT%H:%M:%SZ", std::gmtime(&now));
+  own.push_back({id, "?levelId=" + level + "&levelVersion=" + std::to_string(ver), "{\"id\": " + jsonStr(id) + ", \"user\": {\"id\": \"cbf-own\", \"displayName\": " + jsonStr(name + " (checking)") + ", \"clubName\": null, \"playerIcon\": " + s(F.uIcon) + ", \"skin\": " + s(F.uSkin) +
+    ", \"gliderSkin\": " + s(F.uGlider) + ", \"hookSkin\": " + s(F.uHook) + ", \"trail\": " + s(F.uTrail) + ", \"secondaryTrail\": " + s(F.uTrail2) + ", \"country\": " + std::to_string(country) + "}, \"levelId\": " + jsonStr(level) + ", \"levelVersion\": " + std::to_string(ver) +
+    ", \"country\": " + std::to_string(country) + ", \"time\": " + t + ", \"serverTime\": " + t + ", \"lapTimes\": [], \"date\": \"" + date + "\", \"platform\": " + std::to_string(PLATFORM) + ", \"global\": true}", replay, ms, country}); boardOld = true;
+}
 // level: as a query. best: the server confirmed that the run is faster than the player's best there.
 // A run is kept and sent again when the server is unreachable or busy (status 0, 429, 5xx).
 struct Pending { std::string id, body, level; int64_t ms; int tries; uint64_t at; bool best; }; static std::vector<Pending> outbox; static bool sending;
 static bool again(Pending p, int status, const std::string& why) {
   if (status != 0 && status != 429 && status < 500) return false;
-  if (++p.tries >= 12) { toast("CBF run could not be uploaded: " + why); return true; }
+  if (++p.tries >= 12) { forgetOwn(p.id); toast("CBF run could not be uploaded: " + why); return true; }
   if (p.tries == 1) toast("CBF: " + why + ", trying again soon"); p.at = plat::ms() + 5000ull * p.tries; outbox.push_back(std::move(p)); return true;
 }
 static std::map<std::string, std::string> pendingLevel; static std::map<std::string, uint64_t> pendingRuns; static uint64_t nextPoll;
 static std::string msText(const std::string& ms) { long long t = atoll(ms.c_str()); char b[32]; snprintf(b, 32, "%lld.%03lld", t / 1000, t % 1000); return b; }
 static void result(const std::string& id, const std::string& j) {
   std::string st = jsonGet(j, "status"); if (st == "queued" || st == "running") return;
-  pendingRuns.erase(id);
+  pendingRuns.erase(id); forgetOwn(id);
   if (st == "accepted") { std::string rk = jsonGet(j, "rank"); toast("CBF run verified: " + msText(jsonGet(j, "timeMs")) + "s" + (rk == "0" ? " (your copy of this level is not the common one, so it is not ranked)" : ", rank #" + rk)); }
   else toast("CBF run rejected: " + jsonGet(j, "error"));
 #ifdef CBF_SELFTEST
   if (st == "accepted") selftest::done(j.c_str());
 #endif
 }
-static void upload(const Run& r, const std::string& replay, const std::string& levelFile, const std::string& level, int ver, int64_t ms) {
+static void upload(const Run& r, const std::string& replay, const std::string& levelFile, const std::string& level, int ver, int64_t ms, const std::string& levelName) {
   EventHeader h = {{'C', 'B', 'F', 'E'}, EVENT_VERSION, r.ticks, (uint32_t)r.ev.size()};
   std::string ev((char*)&h, sizeof h); ev.append((char*)r.ev.data(), r.ev.size() * sizeof(Event));
   std::string j = "{\"runId\":" + jsonStr(r.id) + ",\"levelId\":" + jsonStr(level) + ",\"levelVersion\":" + std::to_string(ver) + ",\"timeMs\":" + std::to_string(ms) +
-    ",\"mod\":\"" MOD_VERSION "\",\"gameHash\":\"" + gameHash + "\"," + userJson() + "}";
+    ",\"mod\":\"" MOD_VERSION "\",\"gameHash\":\"" + gameHash + "\"," + (levelName.empty() ? "" : "\"levelName\":" + jsonStr(levelName) + ",") + userJson() + "}";
   auto part = [](const std::string& s) { uint32_t n = (uint32_t)s.size(); return std::string((char*)&n, 4) + s; };
   std::string body = "CBF1" + part(j) + part(ev) + part(replay) + part(levelFile), id = r.id;
   outbox.push_back({id, std::move(body), "?levelId=" + level + "&levelVersion=" + std::to_string(ver), ms, 0, 0, false});
@@ -283,20 +299,24 @@ static void sendNext() {                                  // one upload at a tim
   Pending p = std::move(*it); outbox.erase(it); sending = true;
   if (cfg.token.empty()) return net::request("POST", "/v1/register", "{" + userJson() + "}", [p](net::Reply r) {
     sending = false; std::string t = jsonGet(r.body, "token");
-    if (r.status == 200 && !t.empty()) { cfg.token = t; net::setToken(t); saveCfg(); outbox.push_back(p); } else if (!again(p, r.status, errorOf(r))) toast("CBF: could not register with the server: " + errorOf(r)); });
+    if (r.status == 200 && !t.empty()) { cfg.token = t; net::setToken(t); saveCfg(); outbox.push_back(p); } else if (!again(p, r.status, errorOf(r))) { forgetOwn(p.id); toast("CBF: could not register with the server: " + errorOf(r)); } });
   if (!p.best) {                                          // only a new personal best is uploaded
     for (auto& [id, t] : pendingRuns) if (pendingLevel[id] == p.level) { sending = false; p.at = plat::ms() + 1000; outbox.push_back(p); return; }   // an earlier run here is still being checked
     return net::request("GET", "/v1/me" + p.level, "", [p](net::Reply r) {
       sending = false; if (r.status != 200 && again(p, r.status, errorOf(r))) return;
       std::string b = r.status == 200 ? jsonGet(r.body, "time") : ""; Pending q = p; q.best = true;
       if (b.empty() || p.ms < atoll(b.c_str())) { outbox.insert(outbox.begin(), q); return; }
-      logf("not uploaded: %lld ms, best %s ms", (long long)p.ms, b.c_str()); toast("CBF: " + msText(std::to_string(p.ms)) + "s, your best is " + msText(b) + "s"); SELFTEST(done("not a best")); });
+      forgetOwn(p.id); logf("not uploaded: %lld ms, best %s ms", (long long)p.ms, b.c_str()); toast("CBF: " + msText(std::to_string(p.ms)) + "s, your best is " + msText(b) + "s"); SELFTEST(done("not a best")); });
   }
   net::request("POST", "/v1/runs", p.body, [p](net::Reply r) {
     sending = false;
-    if (r.status == 401) { cfg.token.clear(); net::setToken(""); Pending q = p; if (q.tries++ < 2) outbox.push_back(q); else toast("CBF run could not be uploaded: the server does not accept this account"); return; }
-    if (r.status == 200) { pendingLevel[p.id] = p.level; pendingRuns[p.id] = plat::ms() + 180000; nextPoll = plat::ms() + 1500; return result(p.id, r.body); }
-    if (!again(p, r.status, errorOf(r))) toast("CBF run rejected: " + errorOf(r)); });
+    if (r.status == 401) { cfg.token.clear(); net::setToken(""); Pending q = p; if (q.tries++ < 2) outbox.push_back(q); else { forgetOwn(p.id); toast("CBF run could not be uploaded: the server does not accept this account"); } return; }
+    if (r.status == 200) { pendingLevel[p.id] = p.level; pendingRuns[p.id] = plat::ms() + 180000; nextPoll = plat::ms() + 400; return result(p.id, r.body); }
+    if (!again(p, r.status, errorOf(r))) { forgetOwn(p.id); toast("CBF run rejected: " + errorOf(r)); } });
+}
+static std::string levelTitle(void* level) {              // community levels only: their name is not in the level file, and the server shows it on Discord
+  auto c = ((Object*)level)->klass; auto get = [&](const char* f) { auto s = at<Il2CppString*>(level, il2::off((Il2CppClass*)c, f)); return s ? il2::utf8(s) : std::string(); };
+  std::string n = get("levelName"), a = get("authorDisplayName"); return n.empty() || a.empty() ? n : n + " by " + a;
 }
 static void (*oFinalize)(void*, void*, void*, void*, void*, void*, bool, MI);
 static void hFinalize(void* g, void* ctx, void* level, void* lr, void* fin, void* bot, bool race, MI m) {
@@ -310,7 +330,8 @@ static void hFinalize(void* g, void* ctx, void* level, void* lr, void* fin, void
       if (replay.empty()) toast("CBF: replay file missing, run not uploaded");
       else {                                                 // community levels: send the file the game downloaded; built-in levels have none
         auto lid = at<Il2CppString*>(lr, F.lrLevel); int ver = at<int>(lr, F.lrVer); void* a[] = {lid, &ver}; auto lp = il2::invoke(C.levelPath, nullptr, a);
-        upload(r, replay, lp ? plat::read(il2::utf8((Il2CppString*)lp)) : "", il2::utf8(lid), ver, at<int64_t>(lr, F.lrTime));
+        addOwn(r.id, il2::utf8(lid), ver, at<int64_t>(lr, F.lrTime), replay);
+        upload(r, replay, lp ? plat::read(il2::utf8((Il2CppString*)lp)) : "", il2::utf8(lid), ver, at<int64_t>(lr, F.lrTime), lp && level ? levelTitle(level) : "");
       }
     }
   }
@@ -322,9 +343,27 @@ static void hFinalize(void* g, void* ctx, void* level, void* lr, void* fin, void
 // which answers in the format of the official API, so the game's own parser and list are used. Season and Global stay official.
 static uint32_t tabPin; static bool cbfBoard, boardOpen, feeding; static int openOn = -1; static std::set<std::string> boardIds;   // boardIds: runs whose replay is on the CBF server
 static bool toCbf() { return boardOpen && cbfBoard; }
-static void feed(Il2CppClass* closure, MI parse, int cbOff, void* callback, const std::string& path, const char* empty) {
+// Puts the player's own unverified run into the server's leaderboard, in place of a slower one. The server sends the rows sorted, and the player's position.
+static const char* NO_RUN = "{\"run\":null,\"position\":-2}";
+static std::string withOwn(const std::string& body, const std::string& level, int country, bool onlyMine) {
+  std::vector<std::string> rows; size_t p = body.find("\"runs\":"); p = p == std::string::npos ? p : body.find('[', p); if (p == std::string::npos) return onlyMine ? NO_RUN : body;
+  int depth = 0; bool text = false; size_t from = 0;
+  for (size_t i = p + 1; i < body.size(); i++) { char c = body[i]; if (text) { if (c == '\\') i++; else if (c == '"') text = false; continue; }
+    if (c == '"') text = true; else if (c == '{' && !depth++) from = i; else if (c == '}' && depth && !--depth) rows.push_back(body.substr(from, i - from + 1)); else if (c == ']' && !depth) { p = i; break; } }
+  std::string ps = jsonGet(body.substr(p), "position"); int pos = ps.empty() ? -2 : atoi(ps.c_str()); const Own* o = nullptr; for (auto& x : own) if (x.level == level && (country < 0 || x.country == country) && (!o || x.ms < o->ms)) o = &x;
+  auto timeOf = [](const std::string& row) { size_t i = row.find("\"time\":"); return i == std::string::npos ? INT64_MAX : (int64_t)atoll(row.c_str() + i + 7); };
+  if (o && !(pos >= 0 && pos < (int)rows.size() && timeOf(rows[pos]) <= o->ms)) {
+    if (pos >= 0 && pos < (int)rows.size()) rows.erase(rows.begin() + pos);
+    pos = 0; while (pos < (int)rows.size() && timeOf(rows[pos]) <= o->ms) pos++;
+    rows.insert(rows.begin() + pos, o->row); }
+  if (onlyMine) return pos >= 0 && pos < (int)rows.size() ? "{\"run\": " + rows[pos] + ", \"position\": " + std::to_string(pos) + "}" : NO_RUN;
+  std::string out = "{\"runs\": ["; for (size_t i = 0; i < rows.size(); i++) out += (i ? ", " : "") + rows[i]; return out + "], \"position\": " + std::to_string(pos) + "}";
+}
+static bool hasOwn(const std::string& level) { return std::any_of(own.begin(), own.end(), [&](Own& o) { return o.level == level; }); }
+static void feed(Il2CppClass* closure, MI parse, int cbOff, void* callback, const std::string& path, const char* empty, std::function<std::string(const std::string&)> change = nullptr) {
   uint32_t pin = il2::pin(callback);
   auto deliver = [=](net::Reply r) {
+    if (r.status == 200 && change) r.body = change(r.body);
     for (size_t p = 0; r.status == 200 && (p = r.body.find("\"id\": \"", p)) != std::string::npos; ) { p += 7; size_t e = r.body.find('"', p); if (e == std::string::npos) break; boardIds.insert(r.body.substr(p, e - p)); }
     auto c = il2::newObject(closure); il2::setRef(c, cbOff, il2::target(pin)); il2::unpin(pin);
     int code = r.status == 200 ? 0 : r.status == 0 ? 5 : 1; void* a[] = {&code, il2::str(r.body)}; Flag f(feeding); il2::invoke(parse, c, a); };
@@ -332,18 +371,24 @@ static void feed(Il2CppClass* closure, MI parse, int cbOff, void* callback, cons
   toast("This copy of the mod has no CBF leaderboard server"); net::Reply r; r.status = 200; r.body = empty; deliver(r);
 }
 static std::string levelQuery(Il2CppString* l, int v) { return "?levelId=" + il2::utf8(l) + "&levelVersion=" + std::to_string(v); }
-static void board(const std::string& q, void* cb) { feed(C.cl7, C.cb7, F.rrCallback7, cb, "/v1/leaderboard" + q, "{\"runs\":[],\"position\":-2}"); }
+static void board(const std::string& level, int country, void* cb) {
+  feed(C.cl7, C.cb7, F.rrCallback7, cb, "/v1/leaderboard" + level + (country < 0 ? "" : "&country=" + std::to_string(country)), "{\"runs\":[],\"position\":-2}", [=](const std::string& b) { return hasOwn(level) ? withOwn(b, level, country, false) : b; });
+}
+static void mine(const std::string& level, void* cb) {     // the player's own row. With an unverified run it comes out of the whole board
+  if (!hasOwn(level)) return feed(C.cl3, C.cb3, F.rrCallback3, cb, "/v1/me" + level, NO_RUN);
+  feed(C.cl3, C.cb3, F.rrCallback3, cb, "/v1/leaderboard" + level, NO_RUN, [=](const std::string& b) { return withOwn(b, level, -1, true); });
+}
 static void (*oW)(Il2CppString*, int, void*, MI); static void hW(Il2CppString* l, int v, void* c, MI m) { 
-  if (toCbf()) return board(levelQuery(l, v), c);
+  if (toCbf()) return board(levelQuery(l, v), -1, c);
 #ifdef CBF_SELFTEST
   return selftest::officialAnswer(c);
 #endif
   oW(l, v, c, m); }
-static void (*oR)(Il2CppString*, int, int, void*, MI); static void hR(Il2CppString* l, int v, int co, void* c, MI m) { toCbf() ? board(levelQuery(l, v) + "&country=" + std::to_string(co), c) : oR(l, v, co, c, m); }
+static void (*oR)(Il2CppString*, int, int, void*, MI); static void hR(Il2CppString* l, int v, int co, void* c, MI m) { toCbf() ? board(levelQuery(l, v), co, c) : oR(l, v, co, c, m); }
 // The player's own row. Hooked where the leaderboard window asks for it, and only while that window asks: DataController
 // caches official personal bests for the rest of the game, CBF times must never end up in there.
 static void (*oMine)(void*, Il2CppString*, int, void*, MI);
-static void hMine(void* d, Il2CppString* l, int v, void* c, MI m) { toCbf() ? feed(C.cl3, C.cb3, F.rrCallback3, c, "/v1/me" + levelQuery(l, v), "{\"run\":null,\"position\":-2}") : oMine(d, l, v, c, m); }
+static void hMine(void* d, Il2CppString* l, int v, void* c, MI m) { toCbf() ? mine(levelQuery(l, v), c) : oMine(d, l, v, c, m); }
 // Answers can arrive after the player has switched boards. The page has one list for both, so late answers are dropped.
 static bool late() { return feeding != cbfBoard; }
 static void (*oGotRun)(void*, int, void*, MI); static void hGotRun(void* ui, int r, void* run, MI m) { if (!late()) oGotRun(ui, r, run, m); }
@@ -377,11 +422,17 @@ static void pollTab() {                                    // a click on the cop
   void* t = il2::target(tabPin); if (!ui::alive(t) || !ui::isOn(t) || cbfBoard) return;
   void* w = il2::target(C.boardPin); if (ui::alive(w)) il2::invoke(C.updateBoard, w, nullptr);
 }
-static void opening(void* w) { if (!ui::alive(il2::target(C.boardPin))) { il2::unpin(C.boardPin); C.boardPin = il2::pin(w); } openOn = cfg.enabled && net::configured(); }
+static void refreshBoard() {                               // after an own run was added, verified or refused. The game asks only once per level
+  if (!boardOld) return; boardOld = false; void* w = il2::target(C.boardPin); if (!cbfBoard || !ui::alive(w)) return;
+  forget(w); if (at<bool>(w, F.rbOpen) && at<int>(w, F.rbTab) == 1) il2::invoke(C.updateBoard, w, nullptr);
+}
+static void opening(void* w) { if (!ui::alive(il2::target(C.boardPin))) { il2::unpin(C.boardPin); C.boardPin = il2::pin(w); } if (cbfBoard) forget(w); openOn = cfg.enabled && net::configured(); }
 static void (*oOpen1)(void*, void*, bool, void*, MI); static void hOpen1(void* w, void* d, bool g, void* cb, MI m) { opening(w); oOpen1(w, d, g, cb, m); }
 static void (*oOpen2)(void*, void*, void*, void*, void*, MI); static void hOpen2(void* w, void* d, void* sel, void* base, void* cb, MI m) { opening(w); oOpen2(w, d, sel, base, cb, m); }
 static void (*oReplayData)(Il2CppString*, int, Il2CppString*, Il2CppString*, void*, MI);
 static void hReplayData(Il2CppString* l, int v, Il2CppString* id, Il2CppString* path, void* cb, MI m) {
+  for (auto& o : own) if (o.id == il2::utf8(id)) {        // not on the server's board yet, but this is the run that was just made
+    int code = plat::write(il2::utf8(path), o.replay) ? 0 : 5; auto c = il2::newObject(C.cl1); il2::setRef(c, F.rrCallback1, cb); void* a[] = {&code, nullptr}; il2::invoke(C.cb1, c, a); return; }
   if (!boardIds.count(il2::utf8(id))) return oReplayData(l, v, id, path, cb, m);
   uint32_t pin = il2::pin(cb); std::string p = il2::utf8(path);
   net::request("GET", "/v1/replay?runId=" + il2::utf8(id), "", [=](net::Reply r) {
@@ -565,6 +616,7 @@ static void traceTick(void* game) {                       // EXO_CBF_TRACE=1: on
     static const int z = il2::off((Il2CppClass*)((Object*)c)->klass, "inFloatingZone"), f = il2::off((Il2CppClass*)((Object*)c)->klass, "usingFan"), h = il2::off((Il2CppClass*)((Object*)c)->klass, "hooked");
     r.logic |= at<bool>(c, z) << 8 | at<bool>(c, f) << 9 | at<bool>(c, h) << 10; }
   sv.log.append((char*)&r, sizeof r);
+  SELFTEST(dumpTick(game, at<void*>(valScreen, F.vsChar), sv.tick));
 }
 static void serverTick(sim::StepFn orig, void* game, float dt, bool partial, MI m) {
   if (!sv.loaded) { orig(game, dt, partial, m); sv.tick++; traceTick(game); return; }   // no input file: plain replay, reported as loaded=false
@@ -585,7 +637,7 @@ static void hSendJson(void* s, void* ctx, int code, void* data, MI m) {
   if (code == 200 && data && safeId(sv.id)) {
     std::ostringstream o; o << "{\"loaded\":" << (sv.loaded ? "true" : "false") << ",\"ticks\":" << sv.tick << ",\"claimedTicks\":" << sv.ticks << ",\"unusedInputs\":" << sv.ev.size() - sv.next
       << ",\"differences\":" << sv.diffs << ",\"firstDifference\":" << sv.firstDiff << ",\"badRevives\":" << sv.badRevives << ",\"gameHash\":\"" << gameHash << "\",\"mod\":\"" MOD_VERSION "\"}";
-    if (sv.trace) plat::write(sv.dir + sv.id + ".trace", sv.log);
+    if (sv.trace) plat::write(sv.dir + sv.id + ".trace", sv.log); SELFTEST(writeDump(sv.dir + sv.id + ".dump"));
     plat::write(sv.dir + sv.id + ".result", o.str()); logf("run %s: %s", sv.id.c_str(), o.str().c_str());
   }
   oSendJson(s, ctx, code, data, m);
@@ -609,14 +661,14 @@ static void hPump(void* s, MI m) {                         // EventSystem.Update
 #ifdef __ANDROID__
   static uint64_t fast; if (plat::ms() > fast) { fast = plat::ms() + 2000; android::wantFastScreen(); }    // again and again: the surface is a new one after the game was in the background
 #endif
-  sendNext(); pollTab(); pollSwitch(); pollIntro(); if (cfg.introShown) pollUpdate();
+  sendNext(); refreshBoard(); pollTab(); pollSwitch(); pollIntro(); if (cfg.introShown) pollUpdate();
 #ifdef CBF_SELFTEST
   selftest::workMs += (plat::now() - w0) * 1000.0 / plat::freq();
 #endif
   if (plat::hotkey(cfg.hotkey)) setEnabled(!cfg.enabled);
   if (!pendingRuns.empty() && plat::ms() > nextPoll) {
-    nextPoll = plat::ms() + 2000; auto [id, until] = *pendingRuns.begin();
-    if (plat::ms() > until) { pendingRuns.erase(id); toast("CBF: the server is still checking your run, look at the leaderboard later"); }
+    nextPoll = plat::ms() + 1500; auto [id, until] = *pendingRuns.begin();
+    if (plat::ms() > until) { pendingRuns.erase(id); forgetOwn(id); toast("CBF: the server is still checking your run, look at the leaderboard later"); }
     else net::request("GET", "/v1/runs?runId=" + id, "", [id = id](net::Reply r) { if (r.status == 200 && pendingRuns.count(id)) result(id, r.body); });
   }
 }
@@ -653,7 +705,7 @@ static bool setup() {
        off(lr, "id"), off(lr, "levelVersion"), off(lr, "levelId"), off(lr, "time"), off(lr, "uploadState"), off(lr, "autorun"), off(ld, "settings"), off(ls, "control"), off(lc, "jumpAction"), off(lc, "jumpAltAction"),
        off(lc, "jumpLeftAction"), off(lc, "jumpRightAction"), off(ai, "primaryType"), off(ai, "primaryCode"), off(ai, "secondaryType"), off(ai, "secondaryCode"), off(lv, "allowDirectionChange"),
        off(dc, "<User>k__BackingField"), off(us, "displayName"), off(us, "country"), off(us, "skin"), off(us, "gliderSkin"), off(us, "hookSkin"), off(us, "trail"), off(us, "secondaryTrail"), off(us, "playerIcon"),
-       off(vs, "<RunData>k__BackingField"), off(vs, "<Character>k__BackingField"), off(vs, "game"), off(rd, "id"), off(C.cl7, "callback"), off(C.cl3, "callback"), off(C.cl1, "callback"), off(rb, "currentTab"), off(rb, "scope"),
+       off(vs, "<RunData>k__BackingField"), off(vs, "<Character>k__BackingField"), off(vs, "game"), off(rd, "id"), off(C.cl7, "callback"), off(C.cl3, "callback"), off(C.cl1, "callback"), off(rb, "currentTab"), off(rb, "scope"), off(rb, "<IsOpen>k__BackingField"),
        off(rb, "globalToggle"), off(rb, "globalDivider"), off(rb, "globalFriendsToggle"), off(rb, "globalRuns"), off(rb, "globalRegionRuns"), off(rb, "globalFriendsRuns"), off(sl, "gameShowSpeedMeterToggle"), off(ms, "menuLandscapeUI"), off(ms, "menuUI"),
 #ifdef __ANDROID__
        off(il2::cls(N, "AdvancedSettingsUI"), "showSpeedMeterToggle")
@@ -673,6 +725,9 @@ static bool setup() {
 #if defined(__ANDROID__) && defined(CBF_SELFTEST)          // only to compare the physics of the phone version with the server's
   if (sv.on) ok = ok && selftest::hookStart() &&
 #else
+#ifdef CBF_SELFTEST
+  if (sv.on) ok = ok && selftest::hookDump();
+#endif
   if (sv.on) ok = ok && hook(mm(sc, "StartGame", 0), (void*)hStartGame, (void**)&oStartGame, "StartGame") &&
 #endif
     hook(mm(st, "Awake", 0), (void*)hSteam, (void**)&oSteam, "SteamManager.Awake") &&
@@ -746,7 +801,7 @@ static int hInit(const char* d) {
   return r;
 }
 static void begin() {                                      // before the game's code library is used
-  sv.on = plat::env("EXO_CBF_SERVER") == "1"; if (sv.on) { sv.dir = plat::env("EXO_CBF_DIR"); char sep = sv.dir.find('\\') != std::string::npos ? '\\' : '/'; if (!sv.dir.empty() && sv.dir.back() != sep) sv.dir += sep; sv.port = plat::env("EXO_CBF_PORT"); sv.trace = plat::env("EXO_CBF_TRACE") == "1"; }
+  sv.on = plat::env("EXO_CBF_SERVER") == "1"; if (sv.on) { sv.dir = plat::env("EXO_CBF_DIR"); char sep = sv.dir.find('\\') != std::string::npos ? '\\' : '/'; if (!sv.dir.empty() && sv.dir.back() != sep) sv.dir += sep; sv.port = plat::env("EXO_CBF_PORT"); sv.trace = !plat::env("EXO_CBF_TRACE").empty(); }
   logf("ExoCBF " MOD_VERSION "%s on %s", sv.on ? " (replay server)" : "", plat::name().c_str()); loadCfg();
 }
 static void hookInit(void* p) { if (!p || !plat::hookCreate(p, (void*)hInit, (void**)&oInit) || !plat::hookEnable(p)) logf("il2cpp_init could not be hooked: %s", p ? plat::hookError() : "not found"); }

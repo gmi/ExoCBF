@@ -12,7 +12,7 @@ import rejected from "./img/run-rejected.webp";
 
 const CHECK = [
   ["You finish a level", "If it is your best CBF run on that level, the mod sends your key times, finish time and replay to the CBF server."],
-  ["The server plays it again", "It starts a real copy of Exoracer and feeds in your key times. It does not trust the time or the replay you sent."],
+  ["The server plays it again", "It feeds your key times into a port of the game's physics. If that does not accept the run, a real copy of Exoracer decides. It does not trust the time or the replay you sent."],
   ["The times have to match", "The copy must reach the flag within 1 ms of your time. If it fails, the server tries again, up to three times."],
   ["You get your rank", "A message in the game tells you the result a few seconds later."],
 ];
@@ -27,7 +27,7 @@ const FAQ = [
   ["Will I get banned from the normal leaderboard?", "The mod blocks CBF runs from going to the official servers, so they can't end up on the normal leaderboard. I can't speak for the makers of Exoracer."],
   ["Does it work in races and lobbies?", "Those use normal input, with CBF on or off. You get no advantage over the people you race."],
   ["Can I use a gamepad?", "Yes, with the normal timing of 60 checks per second."],
-  ["Which data does the server get?", "Your display name, country and equipped skins, plus the key times and replay of each CBF run that beats your own best on that level. Slower runs stay on your device. For community levels it also gets the level file."],
+  ["Which data does the server get?", "Your display name, country, equipped skins and the system you play on, plus the key times and replay of each CBF run that beats your own best on that level. Slower runs stay on your device. For community levels it also gets the level file and its name."],
   ["How do I get new versions?", "The mod looks for one when the game starts and asks you in the main menu. Press Update, then restart the game. This works from version 1.5.1 on. The check downloads one small file from GitHub and sends nothing about you or your runs. You can turn it off with updates=0 in cbf.ini."],
   ["Can people still cheat?", "The server proves that the key times give that finish time. It can't tell whether a person or a bot pressed the keys. Names are not checked against Steam either."],
   ["My CBF time is lower than normal. Is that right?", "Yes. The normal game shows 14 to 27 ms more for the same run, because it checks the flag 60 times per second and then adds an estimate. CBF works out the moment you touched the flag."],

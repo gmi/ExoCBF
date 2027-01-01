@@ -3,11 +3,12 @@
 #   ./install-vps.sh --game /root/Exoracer --domain cbf.example.com     HTTPS through Caddy (recommended)
 #   ./install-vps.sh --game /root/Exoracer                              plain HTTP on port 8787
 #   --panel panel.example.com    also a web page with a password that shows how the server is doing (needs --domain). Set the password with cbf-panel-password
+# Discord: put your webhooks in /etc/exo-cbf/discord.json (see cbf_discord.py) and run this again. Runs that reach the top 10 are posted there.
 # --game is your copy of the Windows version of Exoracer. It is needed for the replays and must be the version the players have.
 # Run it again with a new --game folder after a game update. Data in /var/lib/exo-cbf is kept.
 set -euo pipefail; cd "$(dirname "$(readlink -f "$0")")"
 APP=/opt/exo-cbf DATA=/var/lib/exo-cbf GAME="" DOMAIN="" PANEL="" PORT=8787 U=exocbf
-while [ $# -gt 0 ]; do case "$1" in --game) GAME="${2:?}"; shift;; --domain) DOMAIN="${2:?}"; shift;; --panel) PANEL="${2:?}"; shift;; --port) PORT="${2:?}"; shift;; *) sed -n '2,9p' "$0"; exit 1;; esac; shift; done
+while [ $# -gt 0 ]; do case "$1" in --game) GAME="${2:?}"; shift;; --domain) DOMAIN="${2:?}"; shift;; --panel) PANEL="${2:?}"; shift;; --port) PORT="${2:?}"; shift;; *) sed -n '2,10p' "$0"; exit 1;; esac; shift; done
 die() { echo "ERROR: $*" >&2; exit 1; }
 [ "$(id -u)" = 0 ] || die "run this with sudo"
 [ "$(uname -m)" = x86_64 ] || die "the game needs an x86-64 server, this one is $(uname -m)"
@@ -15,6 +16,7 @@ die() { echo "ERROR: $*" >&2; exit 1; }
 [ -z "$GAME" ] || { [ -f "$GAME/Exoracer.exe" ] && [ -f "$GAME/GameAssembly.dll" ]; } || die "$GAME is not the Exoracer folder"
 [[ -z "$DOMAIN" || "$DOMAIN" =~ ^[A-Za-z0-9.-]+$ ]] || die "bad domain"
 [[ -z "$PANEL" || "$PANEL" =~ ^[A-Za-z0-9.-]+$ ]] || die "bad panel domain"; [ -z "$PANEL" ] || [ -n "$DOMAIN" ] || die "--panel needs --domain"
+grep -qw fma /proc/cpuinfo || rm -rf sim                 # without these instructions the simulator can not give the same results
 grep -qw fma /proc/cpuinfo || echo "WARNING: this CPU has no FMA instructions. Physics could differ in the last digit from the players' PCs."
 
 export DEBIAN_FRONTEND=noninteractive; apt-get update -q
@@ -26,7 +28,8 @@ id $U >/dev/null 2>&1 || useradd --system --home-dir $DATA --shell /usr/sbin/nol
 systemctl stop exo-cbf 2>/dev/null || true
 install -d -m 755 $APP; install -d -m 700 -o $U -g $U $DATA
 if [ -n "$GAME" ] && [ "$(readlink -f "$GAME")" != "$(readlink -f $APP/game 2>/dev/null)" ]; then rm -rf $APP/game.new; cp -r "$GAME" $APP/game.new; rm -rf $APP/game; mv $APP/game.new $APP/game; fi
-install -m 644 cbf_server.py cbf_panel.py panel.html builds.txt $APP/; install -m 644 version.dll $APP/game/version.dll; rm -f $APP/game/cbf.ini $APP/game/cbf_runs.txt
+install -m 644 cbf_server.py cbf_panel.py panel.html cbf_discord.py discord.png builds.txt $APP/; rm -rf $APP/sim; [ ! -d sim ] || { install -d $APP/sim; install -m 755 sim/sim-* $APP/sim/; install -m 644 sim/GAME $APP/sim/; }      # checks most runs without the game
+install -m 644 version.dll $APP/game/version.dll; rm -f $APP/game/cbf.ini $APP/game/cbf_runs.txt
 chown -R root:root $APP; chmod -R u=rwX,go=rX $APP; : > $APP/game/cbf.log; chown $U $APP/game/cbf.log
 SOCK=/run/exo-cbf/http.sock HEALTH=(http://127.0.0.1:$PORT/healthz)
 if [ -n "$DOMAIN" ]; then                                # no network at all: Caddy reaches the server through a socket file, and the game engine reaches nothing, not even other services on this machine
@@ -128,6 +131,55 @@ WantedBy=multi-user.target
 S
   printf '#!/bin/sh\n# sets the password of the web panel\nexec env CBF_DATA=%s CBF_GAME=%s/game CBF_USER=%s PYTHONDONTWRITEBYTECODE=1 python3 %s/cbf_panel.py password\n' $DATA $APP $U $APP > /usr/local/bin/cbf-panel-password; chmod 755 /usr/local/bin/cbf-panel-password
 fi
+if [ -f /etc/exo-cbf/discord.json ]; then
+  chown root:root /etc/exo-cbf/discord.json; chmod 600 /etc/exo-cbf/discord.json      # whoever has the webhooks can post in the channels
+  # its own process, because it needs the internet and the server must not have it. It can read the data, but write only its own note of what was posted
+  cat > /etc/systemd/system/exo-cbf-discord.service <<S
+[Unit]
+Description=ExoCBF Discord tracker (posts runs that reach the top 10)
+After=network-online.target exo-cbf.service
+Wants=network-online.target
+[Service]
+User=$U
+LoadCredential=discord.json:/etc/exo-cbf/discord.json
+StateDirectory=exo-cbf-discord
+StateDirectoryMode=0700
+Environment=CBF_DATA=$DATA CBF_GAME=$APP/game CBF_DISCORD=%d/discord.json CBF_DISCORD_STATE=/var/lib/exo-cbf-discord/last PYTHONDONTWRITEBYTECODE=1
+ExecStart=/usr/bin/python3 -u $APP/cbf_discord.py serve
+Restart=always
+RestartSec=15
+MemoryMax=150M
+TasksMax=20
+CPUWeight=20
+Nice=5
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+SystemCallErrorNumber=EPERM
+CapabilityBoundingSet=
+UMask=0077
+[Install]
+WantedBy=multi-user.target
+S
+fi
 if [ -n "$DOMAIN" ]; then
   # own file plus one import line, so an existing Caddy setup is left alone
   install -d /etc/caddy/exo-cbf.d; printf '%s {\n\trequest_body {\n\t\tmax_size 27MB\n\t}\n\treverse_proxy unix/%s\n}\n' "$DOMAIN" "$SOCK" > /etc/caddy/exo-cbf.d/site.caddy
@@ -147,6 +199,7 @@ S
 chmod 755 /usr/local/bin/cbf-admin
 systemctl daemon-reload; systemctl enable -q exo-cbf; systemctl restart exo-cbf
 [ -z "$PANEL" ] || { systemctl enable -q exo-cbf-panel; systemctl restart exo-cbf-panel; }; [ -n "$PANEL" ] || ! systemctl is-enabled -q exo-cbf-panel 2>/dev/null || systemctl restart exo-cbf-panel
+[ ! -f /etc/exo-cbf/discord.json ] || { systemctl enable -q exo-cbf-discord; systemctl restart exo-cbf-discord; }
 for _ in $(seq 20); do curl -fsS -m 2 "${HEALTH[@]}" >/dev/null 2>&1 && break; sleep 0.5; done
 curl -fsS -m 3 "${HEALTH[@]}" || { journalctl -u exo-cbf -n 20 --no-pager; die "the server did not start"; }
 echo; echo "Testing the replay engine (the first start takes a little longer)..."

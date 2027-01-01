@@ -19,8 +19,8 @@ INSTALL    (with pictures: https://gmi.github.io/ExoCBF/install/)
 USE
   The first time you reach the main menu, a message shows how to turn CBF on and off.
   Turn CBF on or off in Settings > Game > "Click between frames (CBF)", or press F8. It takes effect at the next attempt.
-  Finish a level: if it is your best CBF run there, it is sent to the CBF server and replayed, and a message tells you
-  your rank. Slower runs are not sent.
+  Finish a level: if it is your best CBF run there, it is in the CBF leaderboard at once, marked "checking". The CBF server
+  replays it, and a message tells you your rank. Slower runs are not sent.
   The leaderboard window has a CBF tab. Season and Global are the normal boards, with or without CBF. The window opens on
   the CBF tab while CBF is on. The CBF tab has no Friends list, because the CBF server does not know your friends.
 
@@ -31,8 +31,8 @@ GOOD TO KNOW
   - CBF runs give no medals and no achievements. Play with CBF off for those.
   - Gamepads work, but only with the normal 60 per second timing.
   - Levels that use saved variables can be played, but not ranked.
-  - The CBF server gets your display name, country, equipped skins, the inputs and replay of your best CBF runs, and the
-    level file for community levels.
+  - The CBF server gets your display name, country, equipped skins, the system you play on, the inputs and replay of
+    your best CBF runs, and for community levels the level file and its name.
   - After a game update the mod may switch itself off until there is a new version. The game then runs normally.
     After an update on Linux (Linux version) or Mac, Steam may also remove the mod. Run the installer again then.
   - The mod looks for a new version when the game starts and asks you in the main menu. Press Update, then restart

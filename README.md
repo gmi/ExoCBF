@@ -101,7 +101,7 @@ You see this message the first time you reach the main menu.
 <td><img src="docs/screenshots/run-rejected.png" alt="Finish screen with the message: CBF run rejected, these inputs are a copy of another player's run"></td>
 </tr>
 <tr>
-<td><b>Beat your best</b> and the server checks your run. A few seconds later you see your rank. Slower runs are not sent.</td>
+<td><b>Beat your best</b> and your run is in the CBF leaderboard at once, marked "checking". Moments later the server has checked it and you see your rank. Slower runs are not sent.</td>
 <td><b>Cheated runs</b> are refused, with the reason. This one copied another player's inputs.</td>
 </tr>
 </table>
@@ -126,6 +126,9 @@ about 14 to 27 ms lower than the normal game shows for the same run, and clickin
 
 The server does not trust the time or the replay your game sends. It plays your inputs itself, and has to reach the finish
 at your time, to within 1 ms. If that fails it tries up to three times before it rejects the run.
+
+The server that the downloads use first tries a C++ port of the game's physics, which is not part of this repository. Runs the
+port does not accept are played in the real game, and only the real game can refuse a run. A server you host yourself always uses the real game.
 
 ### How well is it tested?
 
@@ -199,6 +202,15 @@ Add `--panel panel.example.com` when you run `install-vps.sh`, then set a passwo
 players, runs, refused uploads, errors, memory and storage, and what needs your attention. It only reads: to delete runs or block
 players you use the commands above. After 5 wrong passwords an address has to wait 15 minutes.
 
+To post runs on Discord, create `/etc/exo-cbf/discord.json` with two webhooks and run `install-vps.sh` again:
+
+```json
+{"official": "https://discord.com/api/webhooks/...", "other": "https://discord.com/api/webhooks/..."}
+```
+
+Every run that reaches the top 10 of its level is posted: levels of generation 1 to 3 to the first webhook, all others to the second.
+The tracker is a service of its own (`exo-cbf-discord`), because the server has no internet access.
+
 </details>
 
 <details>
@@ -240,7 +252,7 @@ Yes, but it keeps the normal timing of 60 times per second.
 
 <details>
 <summary><b>What does the server get from me?</b></summary><br>
-Your display name, country, equipped skins, and the inputs and replay of CBF runs that beat your own best on that level. Slower runs stay on your device. For community levels also the level file.
+Your display name, country, equipped skins, the system you play on (shown as a phone or a computer in the leaderboard), and the inputs and replay of CBF runs that beat your own best on that level. Slower runs stay on your device. For community levels also the level file and its name.
 </details>
 
 <details>

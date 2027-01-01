@@ -19,6 +19,7 @@ const MethodInfo* method(Il2CppClass* c, const char* name, int argc, const char*
 const MethodInfo* methodSig(Il2CppClass* c, const char* name, std::vector<const char*> paramTypes);   // exact parameter list, by type name
 void* codeEnd(Il2CppClass* c, const MethodInfo* m);                         // where the code of this method ends at the latest: at the next method of the class
 Il2CppClass* paramClass(const MethodInfo* m, int index);                   // class of a parameter, e.g. a concrete List<T>
+Il2CppClass* fieldClass(Il2CppClass* c, const char* field);                // class of a field's type
 Object* typeObject(Il2CppClass* c);                                       // System.Type
 const char* className(void* obj);
 int off(Il2CppClass* c, const char* field);                               // instance field offset

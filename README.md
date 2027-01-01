@@ -134,6 +134,8 @@ at your time, to within 1 ms. If that fails it tries up to three times before it
 | Linux version of the game | 16 levels with 1.5.0, 15 with 1.4.2 and 27 with 1.4.0. The server accepted all of them, with no difference between play and replay |
 | Windows version, under Wine on Linux | 12 levels with 1.5.0, all accepted. Not tried on a real Windows PC yet |
 | Android version, on a virtual phone | 15 levels with 1.5.0, all accepted. In 84 replays the player was in the same place as on Windows in all 51,829 steps. Not tried on a real phone yet |
+| Community levels | a run with its level file is accepted. Wrong, broken and missing level files are refused |
+| Android at 120 Hz | 5 levels at about 120 frames per second, all accepted. Measured on a virtual phone |
 | Updating from inside the game | works on Linux, on Windows under Wine and on a virtual phone. Damaged files and files signed by someone else are refused. Not tried on a Mac |
 | Timing of touches, Android | 28 touches, each counted in the right one of the 480 slots per second |
 | Timing of real key presses, Linux | captured within 0.1 ms, 12 presses, before rounding to 480 per second |
@@ -186,6 +188,16 @@ The server needs almost no memory while idle. A replay uses about 0.6 GB and the
 | `cbf-admin ban ID` / `unban ID` | block or allow a player |
 | `cbf-admin levels` | list uploaded level files |
 | `cbf-admin pin-level LEVEL VERSION HASH` | choose which file of a community level counts |
+
+</details>
+
+<details>
+<summary><b>A web page to watch the server</b></summary>
+<br>
+
+Add `--panel panel.example.com` when you run `install-vps.sh`, then set a password with `sudo cbf-panel-password`. The page shows
+players, runs, refused uploads, errors, memory and storage, and what needs your attention. It only reads: to delete runs or block
+players you use the commands above. After 5 wrong passwords an address has to wait 15 minutes.
 
 </details>
 

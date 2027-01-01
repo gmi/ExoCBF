@@ -2,17 +2,19 @@
 # Installs or updates the ExoCBF server on an Ubuntu or Debian VPS (x86-64). Run as root from the unpacked server folder.
 #   ./install-vps.sh --game /root/Exoracer --domain cbf.example.com     HTTPS through Caddy (recommended)
 #   ./install-vps.sh --game /root/Exoracer                              plain HTTP on port 8787
+#   --panel panel.example.com    also a web page with a password that shows how the server is doing (needs --domain). Set the password with cbf-panel-password
 # --game is your copy of the Windows version of Exoracer. It is needed for the replays and must be the version the players have.
 # Run it again with a new --game folder after a game update. Data in /var/lib/exo-cbf is kept.
 set -euo pipefail; cd "$(dirname "$(readlink -f "$0")")"
-APP=/opt/exo-cbf DATA=/var/lib/exo-cbf GAME="" DOMAIN="" PORT=8787 U=exocbf
-while [ $# -gt 0 ]; do case "$1" in --game) GAME="${2:?}"; shift;; --domain) DOMAIN="${2:?}"; shift;; --port) PORT="${2:?}"; shift;; *) sed -n '2,8p' "$0"; exit 1;; esac; shift; done
+APP=/opt/exo-cbf DATA=/var/lib/exo-cbf GAME="" DOMAIN="" PANEL="" PORT=8787 U=exocbf
+while [ $# -gt 0 ]; do case "$1" in --game) GAME="${2:?}"; shift;; --domain) DOMAIN="${2:?}"; shift;; --panel) PANEL="${2:?}"; shift;; --port) PORT="${2:?}"; shift;; *) sed -n '2,9p' "$0"; exit 1;; esac; shift; done
 die() { echo "ERROR: $*" >&2; exit 1; }
 [ "$(id -u)" = 0 ] || die "run this with sudo"
 [ "$(uname -m)" = x86_64 ] || die "the game needs an x86-64 server, this one is $(uname -m)"
 [ -n "$GAME" ] || [ -f $APP/game/Exoracer.exe ] || die "pass your copy of the game with --game FOLDER"
 [ -z "$GAME" ] || { [ -f "$GAME/Exoracer.exe" ] && [ -f "$GAME/GameAssembly.dll" ]; } || die "$GAME is not the Exoracer folder"
 [[ -z "$DOMAIN" || "$DOMAIN" =~ ^[A-Za-z0-9.-]+$ ]] || die "bad domain"
+[[ -z "$PANEL" || "$PANEL" =~ ^[A-Za-z0-9.-]+$ ]] || die "bad panel domain"; [ -z "$PANEL" ] || [ -n "$DOMAIN" ] || die "--panel needs --domain"
 grep -qw fma /proc/cpuinfo || echo "WARNING: this CPU has no FMA instructions. Physics could differ in the last digit from the players' PCs."
 
 export DEBIAN_FRONTEND=noninteractive; apt-get update -q
@@ -24,7 +26,7 @@ id $U >/dev/null 2>&1 || useradd --system --home-dir $DATA --shell /usr/sbin/nol
 systemctl stop exo-cbf 2>/dev/null || true
 install -d -m 755 $APP; install -d -m 700 -o $U -g $U $DATA
 if [ -n "$GAME" ] && [ "$(readlink -f "$GAME")" != "$(readlink -f $APP/game 2>/dev/null)" ]; then rm -rf $APP/game.new; cp -r "$GAME" $APP/game.new; rm -rf $APP/game; mv $APP/game.new $APP/game; fi
-install -m 644 cbf_server.py builds.txt $APP/; install -m 644 version.dll $APP/game/version.dll; rm -f $APP/game/cbf.ini $APP/game/cbf_runs.txt
+install -m 644 cbf_server.py cbf_panel.py panel.html builds.txt $APP/; install -m 644 version.dll $APP/game/version.dll; rm -f $APP/game/cbf.ini $APP/game/cbf_runs.txt
 chown -R root:root $APP; chmod -R u=rwX,go=rX $APP; : > $APP/game/cbf.log; chown $U $APP/game/cbf.log
 SOCK=/run/exo-cbf/http.sock HEALTH=(http://127.0.0.1:$PORT/healthz)
 if [ -n "$DOMAIN" ]; then                                # no network at all: Caddy reaches the server through a socket file, and the game engine reaches nothing, not even other services on this machine
@@ -77,9 +79,59 @@ $NET
 [Install]
 WantedBy=multi-user.target
 S
+if [ -n "$PANEL" ]; then
+  echo "d /run/exo-cbf-panel 0750 $U caddy -" > /etc/tmpfiles.d/exo-cbf-panel.conf; systemd-tmpfiles --create /etc/tmpfiles.d/exo-cbf-panel.conf; install -d -m 755 /etc/exo-cbf
+  # its own process, so that it can be locked up further: it can read the data, but write nothing
+  cat > /etc/systemd/system/exo-cbf-panel.service <<S
+[Unit]
+Description=ExoCBF panel (web page that shows how the ExoCBF server is doing)
+After=network.target exo-cbf.service
+[Service]
+User=$U
+Environment=CBF_DATA=$DATA CBF_GAME=$APP/game CBF_TRUST_PROXY=1 CBF_PANEL_SOCKET=/run/exo-cbf-panel/http.sock CBF_PANEL_SERVER=$SOCK PYTHONDONTWRITEBYTECODE=1
+ExecStart=/usr/bin/python3 -u $APP/cbf_panel.py serve
+Restart=always
+RestartSec=5
+MemoryMax=200M
+TasksMax=150
+CPUWeight=20
+Nice=5
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/run/exo-cbf-panel
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+IPAddressDeny=any
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictAddressFamilies=AF_UNIX
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+SystemCallErrorNumber=EPERM
+CapabilityBoundingSet=
+UMask=0077
+[Install]
+WantedBy=multi-user.target
+S
+  printf '#!/bin/sh\n# sets the password of the web panel\nexec env CBF_DATA=%s CBF_GAME=%s/game CBF_USER=%s PYTHONDONTWRITEBYTECODE=1 python3 %s/cbf_panel.py password\n' $DATA $APP $U $APP > /usr/local/bin/cbf-panel-password; chmod 755 /usr/local/bin/cbf-panel-password
+fi
 if [ -n "$DOMAIN" ]; then
   # own file plus one import line, so an existing Caddy setup is left alone
   install -d /etc/caddy/exo-cbf.d; printf '%s {\n\trequest_body {\n\t\tmax_size 27MB\n\t}\n\treverse_proxy unix/%s\n}\n' "$DOMAIN" "$SOCK" > /etc/caddy/exo-cbf.d/site.caddy
+  [ -z "$PANEL" ] || printf '%s {\n\trequest_body {\n\t\tmax_size 16KB\n\t}\n\treverse_proxy unix//run/exo-cbf-panel/http.sock\n}\n' "$PANEL" > /etc/caddy/exo-cbf.d/panel.caddy
   C=/etc/caddy/Caddyfile; touch $C; N=$(mktemp /etc/caddy/.exocbf.XXXXXX); cat $C > "$N"
   if grep -q '^:80 {' $C && grep -q 'root \* /usr/share/caddy' $C; then : > "$N"; fi       # only the untouched default page is replaced
   grep -q 'exo-cbf.d' "$N" || printf '\nimport /etc/caddy/exo-cbf.d/*.caddy\n' >> "$N"
@@ -94,10 +146,12 @@ exec runuser -u $U -- env CBF_DATA=$DATA CBF_GAME=$APP/game python3 $APP/cbf_ser
 S
 chmod 755 /usr/local/bin/cbf-admin
 systemctl daemon-reload; systemctl enable -q exo-cbf; systemctl restart exo-cbf
+[ -z "$PANEL" ] || { systemctl enable -q exo-cbf-panel; systemctl restart exo-cbf-panel; }; [ -n "$PANEL" ] || ! systemctl is-enabled -q exo-cbf-panel 2>/dev/null || systemctl restart exo-cbf-panel
 for _ in $(seq 20); do curl -fsS -m 2 "${HEALTH[@]}" >/dev/null 2>&1 && break; sleep 0.5; done
 curl -fsS -m 3 "${HEALTH[@]}" || { journalctl -u exo-cbf -n 20 --no-pager; die "the server did not start"; }
 echo; echo "Testing the replay engine (the first start takes a little longer)..."
 runuser -u $U -- env -C $DATA CBF_DATA=$DATA CBF_GAME=$APP/game CBF_VALIDATOR_PORT=18788 python3 -c "import sys; sys.path.insert(0,'$APP'); sys.dont_write_bytecode=True; import cbf_server as s; v=s.Validator(); v.start(); v.stop()" || die "the replay engine does not run here, see $DATA/unity.log and $APP/game/cbf.log"
 if [ -n "$DOMAIN" ]; then A="https://$DOMAIN"; else A="http://$(curl -4fsS -m 4 https://api.ipify.org || echo YOUR-VPS-IP):$PORT"; echo "NOTE: plain HTTP. Player accounts and runs travel unencrypted; use --domain for HTTPS."; fi
 command -v ufw >/dev/null && ufw status | grep -q 'Status: active' && echo "NOTE: the firewall is on. Allow the port: ufw allow $([ -n "$DOMAIN" ] && echo '80,443/tcp' || echo "$PORT/tcp")"
+[ -z "$PANEL" ] || { echo; echo "Panel: https://$PANEL"; [ -f /etc/exo-cbf/panel.hash ] || echo "Set its password now:  cbf-panel-password"; }
 echo; echo "Done. Server address for the mod:  $A"; echo "Logs: journalctl -u exo-cbf -f     Admin: cbf-admin runs"

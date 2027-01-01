@@ -24,7 +24,7 @@
 #include <thread>
 
 #ifndef MOD_VERSION
-#define MOD_VERSION "1.5.1"
+#define MOD_VERSION "1.5.2"
 #endif
 using MI = const MethodInfo*;
 
@@ -526,7 +526,15 @@ static bool modOff; static void checkUpdate() {} static void pollUpdate() {}
 static struct { bool on = false; std::string dir; std::string port, id; std::vector<Event> ev; size_t next = 0; uint32_t tick = 0, ticks = 0; bool held = false, loaded = false;
   int diffs = 0, badRevives = 0; int firstDiff = -1; bool trace = false; std::string log; } sv;
 static void (*oStartGame)(void*, MI);
-static void hStartGame(void* s, MI) { logf("server mode: starting the replay validator"); il2::invoke(C.loadLocal, nullptr, nullptr);   // camera and UI code expects the settings object
+// A community level is only loaded after a look at the list of revised levels, which the game gets from its makers after a login. The replay
+// server never logs in, so it gets an empty list: the level file that came with the run is used as it is.
+static void emptyRevisions() {
+  auto dcC = il2::cls("NyanStudio", "DataController"), scC = il2::cls("NyanStudio", "ServerConstants"); auto dc = il2::invoke(C.dataGet, nullptr, nullptr); if (!dcC || !scC || !dc) { logf("server mode: no game data object, community levels will not load"); return; }
+  int c = il2::off(dcC, "<ServerConstants>k__BackingField"), r = il2::off(scC, "levelRevisions"); void* sc = at<void*>(dc, c); if (!sc) { auto n = il2::newObject(scC); il2::invoke(il2::method(scC, ".ctor", 0), n, nullptr); il2::setRef(dc, c, n); sc = at<void*>(dc, c); }
+  if (!at<void*>(sc, r)) if (auto d = il2::fieldClass(scC, "levelRevisions")) { auto n = il2::newObject(d); il2::invoke(il2::method(d, ".ctor", 0), n, nullptr); il2::setRef(sc, r, n); }
+  logf("server mode: community levels %s", at<void*>(sc, r) ? "ready" : "will not load");
+}
+static void hStartGame(void* s, MI) { logf("server mode: starting the replay validator"); if (sv.on) emptyRevisions(); il2::invoke(C.loadLocal, nullptr, nullptr);   // camera and UI code expects the settings object
   il2::invoke(C.startValidator, s, nullptr); int fps = 60; void* a[] = {&fps}; il2::invoke(C.setFps, nullptr, a); }
 static void (*oSteam)(void*, MI);
 static void hSteam(void*, MI) {}                          // the replay server never talks to Steam
@@ -597,6 +605,9 @@ static void hPump(void* s, MI m) {                         // EventSystem.Update
   if (auto fo = il2::invoke(C.focused, nullptr, nullptr)) input::setFocused(*(bool*)(fo + 1));
 #ifdef CBF_SELFTEST
   selftest::frame();
+#endif
+#ifdef __ANDROID__
+  static uint64_t fast; if (plat::ms() > fast) { fast = plat::ms() + 2000; android::wantFastScreen(); }    // again and again: the surface is a new one after the game was in the background
 #endif
   sendNext(); pollTab(); pollSwitch(); pollIntro(); if (cfg.introShown) pollUpdate();
 #ifdef CBF_SELFTEST
@@ -700,6 +711,9 @@ static bool setup() {
 
 // The mod is off, for example after a game update. The message about a new version should still appear, and it only needs the menu.
 static void hPumpOff(void* s, MI m) {
+#ifdef __ANDROID__
+  static uint64_t fast; if (plat::ms() > fast) { fast = plat::ms() + 2000; android::wantFastScreen(); }    // again and again: the surface is a new one after the game was in the background
+#endif
   oPump(s, m); net::pump(); pollUpdate();
 #ifdef CBF_SELFTEST
   selftest::offFrame();

@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>ExoCBF server</title>
+<style nonce="{{nonce}}">
+:root { color-scheme: light; --page: #f9f9f9; --card: #fff; --ink: #191919; --ink2: #666; --grid: #e7e7e7; --axis: #c2c2c2; --ring: rgba(11,11,11,.1); --s1: #257de0; --s2: #f47230; --s3: #00b894; --good: #0aac23; --warning: #fbb315; --serious: #f18a59; --critical: #dc3c3d; --track: #cce3fd; }
+@media (prefers-color-scheme: dark) { :root { color-scheme: dark; --page: #0b0b0b; --card: #191919; --ink: #efefef; --ink2: #9c9c9c; --grid: #303030; --axis: #474747; --ring: rgba(255,255,255,.1); --s1: #338ced; --s2: #e76624; --s3: #00a888; --track: #0e3d7e; } }
+* { box-sizing: border-box; } body { margin: 0; background: var(--page); color: var(--ink); font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+main { max-width: 1180px; margin: 0 auto; padding: 20px 20px 60px; } h1 { font-size: 20px; margin: 0; } h2 { font-size: 16px; margin: 0; } p { margin: 0; } .dim { color: var(--ink2); } .small { font-size: 13px; }
+header { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; margin-bottom: 16px; } header form { margin-left: auto; }
+.card { background: var(--card); border: 1px solid var(--ring); border-radius: 10px; padding: 16px; } .stack { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr); } .two { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 440px), 1fr)); } .two > * { min-width: 0; }
+.tiles { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(145px, 1fr)); } .tile .v { font-size: 26px; font-weight: 600; margin: 2px 0; } .meter { height: 8px; border-radius: 4px; background: var(--track); margin: 8px 0 4px; overflow: hidden; } .meter i { display: block; height: 100%; border-radius: 4px; background: var(--s1); } .meter i.warning { background: var(--warning); } .meter i.critical { background: var(--critical); }
+.state { display: inline-flex; gap: 7px; align-items: center; font-weight: 600; } .state svg, .problem svg { flex: none; } .problem { display: flex; gap: 10px; padding: 9px 0; border-top: 1px solid var(--grid); overflow-wrap: anywhere; } .problem:first-of-type { border-top: 0; } .problem > svg { margin-top: 3px; }
+.bar { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; justify-content: space-between; margin-bottom: 10px; } .legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 13px; color: var(--ink2); } .legend span { display: inline-flex; align-items: center; gap: 6px; } .legend i { width: 10px; height: 10px; border-radius: 3px; }
+svg.chart { display: block; width: 100%; height: auto; overflow: visible; } svg.chart text { font-size: 12px; fill: var(--ink2); font-variant-numeric: tabular-nums; } .hit { fill: transparent; outline: none; } g.col:hover .m, g.col:focus-within .m { filter: brightness(1.15); } .hit:focus-visible { stroke: var(--ink2); stroke-width: 1; }
+#tip { position: fixed; z-index: 9; pointer-events: none; background: var(--card); border: 1px solid var(--axis); border-radius: 8px; padding: 8px 10px; font-size: 13px; box-shadow: 0 4px 16px rgba(0,0,0,.18); } #tip div { display: flex; gap: 8px; align-items: center; } #tip i { width: 12px; height: 3px; border-radius: 2px; } [hidden] { display: none !important; }
+.scroll { overflow-x: auto; } table { width: 100%; border-collapse: collapse; font-size: 14px; } th { text-align: left; font-weight: 500; color: var(--ink2); font-size: 13px; } th, td { padding: 7px 12px 7px 0; border-bottom: 1px solid var(--grid); vertical-align: top; white-space: nowrap; } td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; } td.n + td:not(.n), th.n + th:not(.n) { padding-left: 14px; } td.w { white-space: normal; min-width: 190px; overflow-wrap: anywhere; } tr:last-child td { border-bottom: 0; } td .state { font-weight: 400; } #more { margin-top: 12px; }
+button, input, select { font: inherit; color: inherit; background: var(--card); border: 1px solid var(--axis); border-radius: 8px; padding: 8px 12px; min-height: 40px; } button { cursor: pointer; } button.main { background: var(--s1); border-color: var(--s1); color: #fff; font-weight: 600; } button:hover { filter: brightness(1.08); } :focus-visible { outline: 2px solid var(--s1); outline-offset: 2px; } details summary { cursor: pointer; color: var(--ink2); font-size: 13px; margin-top: 10px; }
+.login { max-width: 360px; margin: 14vh auto 0; } .login form { display: grid; gap: 12px; margin-top: 14px; } .login input { width: 100%; } .error { color: var(--critical); min-height: 1.4em; } .stale { opacity: .55; }
+</style>
+</head>
+<body>
+<!--login-->
+<main><div class="card login"><h1>ExoCBF server</h1><form method="post" action="/login"><label for="p">Password</label><input id="p" name="password" type="password" autocomplete="current-password" required autofocus maxlength="200"><button class="main">Log in</button><p class="error" role="alert">{{message}}</p></form></div></main>
+<!--/login-->
+<!--panel-->
+<main>
+<header><h1>ExoCBF server</h1><span id="status" class="state" role="status"></span><span id="age" class="dim small"></span><form method="post" action="/logout"><button>Log out</button></form></header>
+<div class="stack" id="all">
+  <section class="tiles" id="tiles" aria-label="Overview"></section>
+  <section class="card"><h2>Needs attention</h2><div id="problems"></div></section>
+  <div class="two">
+    <section class="card"><div class="bar"><h2>Runs per day</h2><div class="legend" id="legend"></div></div><div id="days"></div><details><summary>Show as a table</summary><div class="scroll"><table id="daysT"></table></div></details></section>
+    <section class="card"><div class="bar"><h2>Requests per hour</h2><span class="dim small">last 48 hours</span></div><div id="hours"></div><details><summary>Show as a table</summary><div class="scroll"><table id="hoursT"></table></div></details></section>
+  </div>
+  <section class="card"><div class="bar"><h2>Latest runs</h2><div class="bar"><select id="fs" aria-label="Result"><option value="">All results</option><option value="good">Accepted</option><option value="rejected">Refused</option><option value="failed">Server error</option></select><input id="fq" type="search" placeholder="Player or level" aria-label="Player or level"></div></div><div class="scroll"><table id="runs"></table></div><p><button id="more" hidden></button></p></section>
+  <section class="card"><div class="bar"><h2>Players</h2><span class="dim small" id="pn"></span></div><div class="scroll"><table id="players"></table></div></section>
+  <div class="two">
+    <section class="card"><div class="bar"><h2>Most played levels</h2></div><div class="scroll"><table id="levels"></table></div></section>
+    <section class="card"><div class="bar"><h2>Refused requests</h2><span class="dim small">last 7 days</span></div><div class="scroll"><table id="refused"></table></div></section>
+  </div>
+</div>
+<div id="tip" hidden></div>
+</main>
+<script nonce="{{nonce}}">
+"use strict";
+const $ = (i) => document.getElementById(i), NS = "http://www.w3.org/2000/svg";
+const el = (t, a = {}, ...k) => { const e = document.createElement(t); for (const [n, v] of Object.entries(a)) n === "class" ? e.className = v : e.setAttribute(n, v); e.append(...k.map((x) => x instanceof Node ? x : String(x))); return e; };
+const sv = (t, a = {}, ...k) => { const e = document.createElementNS(NS, t); for (const [n, v] of Object.entries(a)) e.setAttribute(n, v); e.append(...k); return e; };
+// status: a shape and a word, never colour alone
+const SHAPES = { good: "M3 8.5l3.2 3L13 4.5", warning: "M8 2l6.5 12h-13zM8 6.5v3.5M8 12v.5", serious: "M8 2l6.5 12h-13zM8 6.5v3.5M8 12v.5", critical: "M4 4l8 8M12 4l-8 8", wait: "M8 3.5V8l3 2" };
+const icon = (k) => { const s = sv("svg", { width: 16, height: 16, viewBox: "0 0 16 16", "aria-hidden": "true" }); if (k === "wait") s.append(sv("circle", { cx: 8, cy: 8, r: 6.5, fill: "none", stroke: "var(--ink2)", "stroke-width": 1.5 })); s.append(sv("path", { d: SHAPES[k], fill: "none", stroke: k === "wait" ? "var(--ink2)" : `var(--${k})`, "stroke-width": 2, "stroke-linecap": "round", "stroke-linejoin": "round" })); return s; };
+const state = (k, t) => el("span", { class: "state" }, icon(k), t);
+const ago = (t, now) => { if (!t) return "never"; const s = Math.max(0, now - t); return s < 60 ? "just now" : s < 3600 ? `${s / 60 | 0} min ago` : s < 86400 ? `${s / 3600 | 0} h ago` : `${s / 86400 | 0} d ago`; };
+const long = (s) => s < 3600 ? `${s / 60 | 0} min` : s < 86400 ? `${s / 3600 | 0} h ${s % 3600 / 60 | 0} min` : `${s / 86400 | 0} d ${s % 86400 / 3600 | 0} h`;
+const size = (b) => b == null ? "unknown" : b < 1e6 ? `${(b / 1024).toFixed(0)} KB` : b < 1 << 30 ? `${(b / 1048576).toFixed(0)} MB` : `${(b / 1073741824).toFixed(1)} GB`;
+const sec = (ms) => (ms / 1000).toFixed(3) + " s", full = (t) => new Date(t * 1000).toLocaleString(), SYS = { windows: "Windows", linux: "Linux", mac: "Mac", android: "Android" };
+const time = (t, now) => el("span", { title: full(t) }, ago(t, now));
+function table(id, heads, rows, empty) { const t = $(id); t.replaceChildren(el("thead", {}, el("tr", {}, ...heads.map((h) => el("th", h[0] === "#" ? { class: "n", scope: "col" } : { scope: "col" }, h.replace("#", "")))))); const b = el("tbody"); for (const r of rows) b.append(el("tr", {}, ...r.map((c, i) => { const d = el("td", heads[i][0] === "#" ? { class: "n" } : {}); d.append(c instanceof Node ? c : String(c)); if (c && c.wide) d.className = "w"; return d; }))); if (!rows.length) b.append(el("tr", {}, el("td", { colspan: heads.length, class: "dim" }, empty))); t.append(b); }
+const wide = (s) => { const e = el("span", {}, s); e.wide = true; return e; };
+
+const tip = $("tip");
+function showTip(x, y, title, rows) { tip.replaceChildren(el("p", { class: "dim" }, title), ...rows.map(([v, n, c]) => { const k = el("i"); k.style.background = c; return el("div", {}, k, el("b", {}, v), el("span", { class: "dim" }, n)); })); tip.hidden = false; const r = tip.getBoundingClientRect(); tip.style.left = Math.max(8, Math.min(x + 14, innerWidth - r.width - 8)) + "px"; tip.style.top = Math.max(8, y - r.height - 12) + "px"; }
+// stacked columns; series: [key, name, colour]
+function columns(box, data, series, name, tick, every) {
+  const W = 540, H = 210, L = 36, B = 24, T = 14, top = Math.max(4, ...data.map((d) => series.reduce((a, s) => a + d[s[0]], 0))), step = [1, 2, 5].flatMap((m) => [1, 10, 100, 1e3, 1e4, 1e5].map((p) => m * p)).sort((a, b) => a - b).find((s) => top / s <= 4) || top, max = Math.ceil(top / step) * step, y = (v) => T + (H - T - B) * (1 - v / max), w = (W - L) / data.length, bw = Math.min(24, w - 2);
+  const s = sv("svg", { class: "chart", viewBox: `0 0 ${W} ${H}`, role: "group", "aria-label": name });
+  for (let v = 0; v <= max; v += step) { s.append(sv("line", { x1: L, x2: W, y1: y(v), y2: y(v), stroke: v ? "var(--grid)" : "var(--axis)", "stroke-width": 1 })); const t = sv("text", { x: L - 8, y: y(v) + 4, "text-anchor": "end" }); t.textContent = v.toLocaleString(); s.append(t); }
+  data.forEach((d, i) => {
+    const g = sv("g", { class: "col" }), x = L + i * w + (w - bw) / 2; let a = 0; const on = series.filter((q) => d[q[0]]);
+    on.forEach((q, k) => { const y1 = y(a), y0 = y(a += d[q[0]]), last = k === on.length - 1, h = Math.max(1.5, y1 - y0 - (k ? 2 : 0)), r = last ? Math.min(4, h, bw / 2) : 0; g.append(sv("path", { class: "m", fill: q[2], d: `M${x} ${y0 + h}V${y0 + r}q0 ${-r} ${r} ${-r}h${bw - 2 * r}q${r} 0 ${r} ${r}V${y0 + h}z` })); });
+    const rows = series.map((q) => [d[q[0]].toLocaleString(), q[1], q[2]]), hit = sv("rect", { class: "hit", x: L + i * w, y: T, width: w, height: H - T - B, tabindex: 0, role: "img", "aria-label": `${tick(d, true)}: ` + rows.map((r) => `${r[0]} ${r[1]}`).join(", ") });
+    hit.addEventListener("pointermove", (e) => showTip(e.clientX, e.clientY, tick(d, true), rows)); hit.addEventListener("pointerleave", () => tip.hidden = true); hit.addEventListener("focus", () => { const b = hit.getBoundingClientRect(); showTip(b.left + b.width / 2, b.top + 20, tick(d, true), rows); }); hit.addEventListener("blur", () => tip.hidden = true); g.append(hit); s.append(g);
+    if ((data.length - 1 - i) % every === 0) { const t = sv("text", { x: L + i * w + w / 2, y: H - 6, "text-anchor": i === data.length - 1 ? "end" : "middle" }); if (i === data.length - 1) t.setAttribute("x", W); t.textContent = tick(d, false); s.append(t); }
+  });
+  box.replaceChildren(s);
+}
+const DAYS = [["accepted", "accepted", "var(--s1)"], ["rejected", "refused", "var(--s2)"], ["failed", "server error", "var(--s3)"]], HOURS = [["ok", "answered", "var(--s1)"]];
+let D = null, cpu = null, seen = 0, all = false; const level = (r) => el("span", { title: `${r.level}, version ${r.version}` }, r.title || `Community level ${r.level.slice(0, 8)}`);
+function tile(name, value, sub, extra) { return el("div", { class: "card tile" }, el("div", { class: "dim small" }, name), el("div", { class: "v" }, value), ...(extra ? [extra] : []), el("div", { class: "dim small" }, sub)); }
+function meter(part, label) { const i = el("i", { class: part > .95 ? "critical" : part > .8 ? "warning" : "" }); i.style.width = Math.min(100, Math.max(part * 100, part ? 1 : 0)) + "%"; return el("div", { class: "meter", role: "meter", "aria-valuemin": 0, "aria-valuemax": 100, "aria-valuenow": Math.round(part * 100), "aria-label": label }, i); }
+function runs() {
+  const f = $("fs").value, q = $("fq").value.trim().toLowerCase(), good = (r) => r.status === "accepted" || r.status === "superseded";
+  const list = (D.runs || []).filter((r) => (!f || (f === "good" ? good(r) : r.status === f)) && (!q || [r.name, r.level, r.title || ""].some((x) => x.toLowerCase().includes(q))));
+  const shown = all ? list : list.slice(0, 20); $("more").hidden = list.length <= 20; $("more").textContent = all ? "Show only 20" : `Show all ${list.length}`;
+  table("runs", ["When", "Player", "Level", "#Time", "Result", "Sent from"], shown.map((r) => { const [s, v] = (r.client || "").split(" "), result = good(r) ? state("good", r.status === "accepted" ? "Accepted, current best" : "Accepted") : r.status === "rejected" ? state("critical", "Refused: " + (r.error || "")) : r.status === "failed" ? state("serious", "Server error") : state("wait", r.status === "running" ? "Being checked" : "Waiting"); if (r.status === "rejected") result.wide = true; return [time(r.created, D.now), r.name, level(r), sec(r.ms), result, s ? `${SYS[s] || s} ${v || ""}` : "–"]; }), D.runs && D.runs.length ? "No run matches." : "No runs yet.");
+}
+function draw() {
+  const d = D, c = d.counts || {}, t = d.day || {}, sum = (o) => Object.values(o).reduce((a, b) => a + b, 0), bad = d.problems.find((p) => p.level === "critical");
+  $("status").replaceChildren(icon(bad ? "critical" : d.problems.length ? "warning" : "good"), bad ? "Down" : d.problems.length ? "Running, needs attention" : "Running");
+  const use = cpu && d.cpu != null && d.now > cpu[0] ? (d.cpu - cpu[1]) / 1e4 / (d.now - cpu[0]) : null; if (d.cpu != null && (!cpu || d.now !== cpu[0])) cpu = [d.now, d.cpu];
+  $("tiles").replaceChildren(
+    tile("Players", (d.player_count ?? 0).toLocaleString(), `${d.active ?? 0} sent runs in the last 7 days`), tile("Runs in 24 hours", sum(t).toLocaleString(), `${t.rejected || 0} refused, ${sum(c).toLocaleString()} in total`),
+    tile("Waiting to be checked", d.waiting ?? 0, d.waiting ? `oldest: ${ago(d.waiting_since, d.now)}` : d.engine ? "replay engine is running" : "replay engine is resting"), tile("Running for", d.started ? long(d.now - d.started) : "–", "since the last restart"),
+    tile("Memory", size(d.memory), d.memory_limit ? `of ${size(d.memory_limit)}${use == null ? "" : `, processor ${use.toFixed(0)}%`}` : "", d.memory_limit ? meter(d.memory / d.memory_limit, "Memory") : null), tile("Storage", size(d.storage), `of ${size(d.storage_limit)}, ${size(d.disk_free)} free on the disk`, d.storage_limit ? meter(d.storage / d.storage_limit, "Storage") : null));
+  $("problems").replaceChildren(...(d.problems.length ? d.problems.map((p) => el("div", { class: "problem" }, icon(p.level), el("div", {}, p.text, p.time ? el("span", { class: "dim" }, ` (${ago(p.time, d.now)})`) : ""))) : [el("p", { class: "dim" }, "Nothing. Everything works.")]));
+  if (!document.activeElement?.closest?.("#days")) { const day = (x, l) => new Date(x.t * 1000).toLocaleDateString(undefined, { timeZone: "UTC", day: "numeric", month: "short", ...(l ? { weekday: "short" } : {}) }); columns($("days"), d.days || [], DAYS, "Runs per day, last 14 days", day, 3); table("daysT", ["Day (UTC)", "#Accepted", "#Refused", "#Server error"], (d.days || []).slice().reverse().map((x) => [day(x, true), x.accepted, x.rejected, x.failed]), ""); }
+  const H = d.hours.map((h) => ({ ...h, ok: h.requests })), hour = (x, l) => new Date(x.t * 1000).toLocaleString(undefined, l ? { weekday: "short", hour: "2-digit", minute: "2-digit" } : { hour: "2-digit", minute: "2-digit" });
+  if (!document.activeElement?.closest?.("#hours")) { columns($("hours"), H, [["ok", "requests", "var(--s1)"]], "Requests per hour, last 48 hours", hour, 12); table("hoursT", ["Hour", "#Requests", "#Refused"], H.slice().reverse().map((x) => [hour(x, true), x.requests, x.refused]), ""); }
+  runs(); $("pn").textContent = (d.player_count || 0) > 200 ? "the 200 most recent" : "";
+  table("players", ["Player", "#Number", "#Runs", "#Accepted", "#Current bests", "Last run", "Last seen", "Joined"], (d.players || []).map((p) => [p.banned ? el("span", {}, p.name, " ", el("span", { class: "dim" }, "(blocked)")) : p.name, p.id, p.runs, p.good || 0, p.boards || 0, p.last ? time(p.last, d.now) : "never", p.seen ? time(p.seen, d.now) : "–", time(p.created, d.now)]), "No players yet.");
+  table("levels", ["Level", "#Players", "#Accepted runs", "#Best time"], (d.levels || []).map((l) => [level(l), l.players, l.runs, sec(l.best)]), "No runs yet.");
+  table("refused", ["Reason", "#Times", "Last"], (d.refused || []).map((r) => [wide(r[0]), r[1], time(r[2], d.now)]), "None.");
+}
+$("legend").replaceChildren(...DAYS.map((s) => { const i = el("i"); i.style.background = s[2]; return el("span", {}, i, s[1][0].toUpperCase() + s[1].slice(1)); }));
+$("fs").addEventListener("change", runs); $("fq").addEventListener("input", runs); $("more").addEventListener("click", () => { all = !all; runs(); });
+async function load() {
+  if (document.hidden) return;
+  try { const r = await fetch("/api/state", { cache: "no-store" }); if (r.status === 401) return location.reload(); if (!r.ok) throw 0; D = await r.json(); seen = Date.now(); $("all").classList.remove("stale"); draw(); } catch (e) { if (e instanceof TypeError === false && e !== 0) console.error(e); $("all").classList.add("stale"); }
+}
+setInterval(() => { const s = (Date.now() - seen) / 1000 | 0; $("age").textContent = !seen ? "" : s > 40 ? `No connection for ${s} s` : `updated ${s} s ago`; }, 1000);
+setInterval(load, 10000); document.addEventListener("visibilitychange", load); load();
+</script>
+<!--/panel-->
+</body></html>

@@ -96,6 +96,7 @@ void* codeEnd(Il2CppClass* c, const MethodInfo* m) {
   auto p = (char*)m->methodPointer, e = p + 16384; void* it = nullptr; while (auto k = il2cpp_class_get_methods(c, &it)) if ((char*)k->methodPointer > p && (char*)k->methodPointer < e) e = (char*)k->methodPointer; return e;
 }
 Il2CppClass* paramClass(const MethodInfo* m, int i) { return m ? il2cpp_class_from_type(il2cpp_method_get_param(m, i)) : nullptr; }
+Il2CppClass* fieldClass(Il2CppClass* c, const char* f) { static auto type = (const Il2CppType* (*)(FieldInfo*))plat::symbol("il2cpp_field_get_type"); auto fi = c ? il2cpp_class_get_field_from_name(c, f) : nullptr; return fi && type ? il2cpp_class_from_type(type(fi)) : nullptr; }
 Object* typeObject(Il2CppClass* c) { return il2cpp_type_get_object(il2cpp_class_get_type(c)); }
 const char* className(void* o) { return il2cpp_class_get_name((Il2CppClass*)((Object*)o)->klass); }
 int off(Il2CppClass* c, const char* f) {

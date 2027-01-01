@@ -11,4 +11,4 @@ o=build-android$S; mkdir -p "$o"; obj=(); pids=()
 for f in plat_common plat_android input input_android net update il2cpp sim main; do "$CC" "${F[@]}" ${X[@]+"${X[@]}"} -c src/$f.cpp -o "$o/$f.o" & pids+=($!); obj+=("$o/$f.o"); done
 "${CC/clang++/clang}" -O2 -fPIC -fvisibility=hidden -w -c third_party/tweetnacl/tweetnacl.c -o "$o/tweetnacl.o" & pids+=($!); obj+=("$o/tweetnacl.o")
 for p in "${pids[@]}"; do wait "$p"; done
-"$CC" -shared -s -static-libstdc++ -Wl,-z,max-page-size=16384 -Wl,-soname,libmain.so "${obj[@]}" -o "$o/libexocbf.so" -llog; rm -f "${o:?}"/*.o; ls -la "$o"
+"$CC" -shared -s -static-libstdc++ -Wl,-z,max-page-size=16384 -Wl,-soname,libmain.so "${obj[@]}" -o "$o/libexocbf.so" -llog -landroid; rm -f "${o:?}"/*.o; ls -la "$o"

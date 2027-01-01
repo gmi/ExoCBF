@@ -16,7 +16,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 CFG = {k: os.environ.get("CBF_" + k.upper(), v) for k, v in dict(
-    data="/var/lib/exo-cbf", game="/opt/exo-cbf/game", host="127.0.0.1", port="8787", socket="", validator_port="18787", idle_seconds="90", trust_proxy="0", rate="1", max_disk_mb="2000").items()}
+    data="/var/lib/exo-cbf", game="/opt/exo-cbf/game", host="127.0.0.1", port="8787", socket="", validator_port="18787", idle_seconds="90", trust_proxy="0", rate="1", max_disk_mb="5120").items()}
 DATA, GAME = Path(CFG["data"]), Path(CFG["game"])
 MAX_LEVEL = 8 << 20; MAX_REPLAY = 16 << 20; MAX_BODY = MAX_LEVEL + MAX_REPLAY + (2 << 20); MAX_TICKS = 60 * 60 * 15; MAX_EVENTS = 200_000; REPLAY_VERSION = 20
 ID = re.compile(r"[A-Za-z0-9_-]{1,64}\Z")
@@ -32,7 +32,10 @@ create table if not exists levels(level text not null, version integer not null,
 
 def setup_db():
     c = db(); c.executescript(SCHEMA)
-    if "tries" not in [r["name"] for r in c.execute("pragma table_info(runs)")]: c.execute("alter table runs add column tries integer not null default 0")
+    has = lambda t: [r["name"] for r in c.execute(f"pragma table_info({t})")]
+    if "tries" not in has("runs"): c.execute("alter table runs add column tries integer not null default 0")
+    if "client" not in has("runs"): c.execute("alter table runs add column client text not null default ''")             # system and mod version, e.g. "linux 1.5.1"
+    if "seen" not in has("players"): c.execute("alter table players add column seen real not null default 0")
     return c
 def db():
     c = sqlite3.connect(DATA / "cbf.sqlite", timeout=20, isolation_level=None); c.row_factory = sqlite3.Row
@@ -108,12 +111,12 @@ class Validator:
         self.proc = None; self.jobs = DATA / "jobs"; self.prefix = DATA / "wine"; self.runs = 0; self.used = 0
         self.port = int(CFG["validator_port"]); self.lock = threading.RLock()
         self.game_hash = hashlib.sha256((GAME / "GameAssembly.dll").read_bytes()).hexdigest()
-        self.builds = {self.game_hash}                   # the same game version on Windows, Linux and macOS
+        self.builds = {self.game_hash: "windows"}        # the same game version on other systems: hash -> system
         try: lines = Path(__file__).with_name("builds.txt").read_text().splitlines()
         except OSError: lines = []
         for l in lines:
-            w = set(l.split("#")[0].lower().split())
-            if self.game_hash in w: self.builds |= w
+            w = l.split("#")[0].lower().split()
+            if self.game_hash in w: self.builds.update(zip(w, ("windows", "linux", "mac", "android")))
     def env(self):
         e = {k: v for k, v in os.environ.items() if k in ("PATH", "LANG", "TMPDIR")}
         run = DATA / "run"; run.mkdir(mode=0o700, exist_ok=True)            # private, so Wine never finds a real desktop session
@@ -136,8 +139,9 @@ class Validator:
             print("creating the Wine prefix", flush=True); self.prefix.mkdir(parents=True, exist_ok=True)
             subprocess.run([*XVFB, "wine", "wineboot", "-i"], env=self.env(), cwd=DATA, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=170); self.wineserver("-w")
         try: self.launch()
-        except RuntimeError: print("replay engine did not start, trying once more", flush=True); self.stop(); self.launch()
+        except RuntimeError: print("replay engine did not start, trying once more", flush=True); STATS.problem("engine", "The replay engine got stuck while starting. The server started it again."); self.stop(); self.launch()
     def launch(self):
+        STATS.add("engine")
         self.stop(); self.jobs.mkdir(parents=True, exist_ok=True); log = open(DATA / "validator.log", "wb")
         self.proc = subprocess.Popen([*XVFB, "wine", "Exoracer.exe", "-batchmode", "-nographics", "-logFile", "Z:" + str(DATA / "unity.log").replace("/", "\\")],
                                      cwd=GAME, env=self.env(), stdout=log, stderr=log, stdin=subprocess.DEVNULL, start_new_session=True)
@@ -216,7 +220,7 @@ class Worker(threading.Thread):
             try: status, err, t, det = self.check(r)
             except Bad as e: status, err, t, det = "rejected", str(e), None, {}
             except Exception as e:
-                print("validator error:", repr(e), flush=True); status, err, t, det = "failed", "server error, please tell the server owner", None, {"exception": repr(e)}
+                print("validator error:", repr(e), flush=True); STATS.problem("replay", repr(e)); status, err, t, det = "failed", "server error, please tell the server owner", None, {"exception": repr(e)}
             if STOPPING.is_set(): return                                  # the engine was closed under this run: it is replayed after the restart
             c.execute("update runs set status=?, error=?, time=?, details=? where id=?", (status, err, t, json.dumps(det), r["id"]))
             if status == "accepted": self.keep_best(c, r)
@@ -248,9 +252,15 @@ class Worker(threading.Thread):
 
 def run_file(i, s): return DATA / "runs" / (i + s)
 def level_file(level, version, h): return DATA / "levels" / f"{level}-{version}-{h}.level"
+def storage_used():
+    n = 0
+    for d in ("runs", "levels"):
+        for e in os.scandir(DATA / d):
+            try: n += e.stat().st_size
+            except FileNotFoundError: pass                # just deleted
+    return n
 def storage_full():
-    used = sum(e.stat().st_size for d in ("runs", "levels") for e in os.scandir(DATA / d))
-    return used > int(CFG["max_disk_mb"]) << 20 or shutil.disk_usage(DATA).free < 2 << 30
+    return storage_used() > int(CFG["max_disk_mb"]) << 20 or shutil.disk_usage(DATA).free < 2 << 30
 
 # ---- leaderboard ---------------------------------------------------------------------------------------------------
 def canonical(c, level, version):
@@ -270,6 +280,33 @@ def rank(c, r):
     return 1 + c.execute(BOARD.replace("r.*, p.name, p.info", "count(*)") + " and (r.time<? or (r.time=? and r.created<?))", (r["level"], r["version"], h, r["time"], r["time"], r["created"])).fetchone()[0]
 
 # ---- HTTP ------------------------------------------------------------------------------------------------------------
+class Stats:
+    """Numbers for the panel (cbf_panel.py): counts per hour, refused requests by reason, errors. No addresses are kept. Written to stats.json, which
+    the panel reads, so nothing of this can be asked for over the network."""
+    def __init__(self):
+        self.l = threading.Lock(); self.file = DATA / "stats.json"; self.d = dict(hours={}, refused={}, problems=[]); self.started = time.time()
+        try: self.d.update({k: v for k, v in json.loads(self.file.read_text()).items() if k in self.d and type(v) is type(self.d[k])})
+        except (OSError, ValueError, AttributeError): pass
+    def add(self, what):
+        with self.l: h = self.d["hours"].setdefault(str(int(time.time() // 3600)), {}); h[what] = h.get(what, 0) + 1
+    def refuse(self, why):
+        why = re.sub(r"\d+", "#", why)[:120]
+        with self.l:
+            r = self.d["refused"]; n = r.get(why, [0, 0])[0]
+            if n or len(r) < 60: r[why] = [n + 1, time.time()]
+    def problem(self, kind, text):
+        with self.l: self.d["problems"] = (self.d["problems"] + [[time.time(), kind, text[:300]]])[-50:]
+    def save(self):
+        now = time.time()
+        with self.l:
+            self.d["hours"] = {h: v for h, v in self.d["hours"].items() if int(h) > now // 3600 - 24 * 15}; self.d["refused"] = {k: v for k, v in self.d["refused"].items() if now - v[1] < 7 * 86400}; self.d["problems"] = [p for p in self.d["problems"] if now - p[0] < 14 * 86400]
+            t = json.dumps(dict(self.d, written=now, started=self.started, engine=bool(VALIDATOR and VALIDATOR.alive()), game=VALIDATOR.game_hash if VALIDATOR else "", storage=storage_used(), storage_limit=int(CFG["max_disk_mb"]) << 20))
+        n = self.file.with_suffix(".new"); n.write_text(t); n.replace(self.file)
+    def loop(self):
+        while not STOPPING.wait(10):
+            try: self.save()
+            except OSError as e: print("stats:", e, flush=True)
+
 class Limits:
     def __init__(self): self.d = collections.defaultdict(collections.deque); self.l = threading.Lock()
     def hit(self, key, n, seconds):
@@ -328,10 +365,11 @@ class Handler(BaseHTTPRequestHandler):
         p = c.execute("select * from players where token_hash=?", (hashlib.sha256(t.encode()).hexdigest(),)).fetchone() if t else None
         if need and not p: raise Bad("unknown account", 401)
         if need and p["banned"]: raise Bad("this account is banned", 403)
+        if p and time.time() - p["seen"] > 600: c.execute("update players set seen=? where id=?", (time.time(), p["id"]))
         return p
     def handle_any(self, method):
         # One request per connection: whatever follows it must never be read as the next request, because the proxy shares connections between players.
-        self.close_connection = True; self.length = 0; c = None; ip = self.ip(); inside = False
+        self.close_connection = True; self.length = 0; c = None; ip = self.ip(); inside = False; STATS.add("requests")
         try:
             IN_USE.enter(ip, 10); inside = True
             if "Transfer-Encoding" in self.headers or (method != "POST" and self.headers.get("Content-Length", "0") != "0"): raise Bad("bad request")
@@ -343,9 +381,9 @@ class Handler(BaseHTTPRequestHandler):
             LIMITS.hit(("all", ip), 240, 60)
             if not f: raise Bad("not found", 404)
             c = db(); f(self, c, q)
-        except Bad as e: self.fail(e.code, str(e))
+        except Bad as e: STATS.add("refused"); STATS.refuse(str(e)); self.fail(e.code, str(e))
         except (BrokenPipeError, ConnectionResetError, TimeoutError): pass
-        except Exception as e: print("request error:", repr(self.path[:200]), repr(e)[:500], flush=True); self.fail(500, "server error")
+        except Exception as e: print("request error:", repr(self.path[:200]), repr(e)[:500], flush=True); STATS.problem("request", repr(e)); self.fail(500, "server error")
         finally:
             if c: c.close()
             if inside: IN_USE.leave(ip)
@@ -404,7 +442,7 @@ def take(h, c, p, b):
     if not (isinstance(rid, str) and RUN_ID.match(rid) and isinstance(level, str) and ID.match(level) and type(ver) is int and 0 <= ver < 10**6 and type(ms) is int and 0 < ms < 10**8): raise Bad("bad run data")
     v = re.fullmatch(r"(\d{1,4})\.(\d{1,4})\.(\d{1,4})", str(j.get("mod")))
     if not v or tuple(map(int, v.groups())) < MIN_MOD: raise Bad("this server needs ExoCBF " + ".".join(map(str, MIN_MOD)) + " or newer, please update the mod")
-    if j.get("gameHash") not in VALIDATOR.builds: raise Bad("your game version differs from the server's, update the game or ask the server owner to update")
+    if not isinstance(j.get("gameHash"), str) or j["gameHash"] not in VALIDATOR.builds: raise Bad("your game version differs from the server's, update the game or ask the server owner to update")
     ticks, inputs = check_events(ev); check_replay(rep, rid, level, ver, ms, ticks)
     old = c.execute("select * from runs where id=?", (rid,)).fetchone()
     if old:
@@ -422,7 +460,7 @@ def take(h, c, p, b):
         if lf and not level_file(level, ver, lh).exists(): LIMITS.hit(("lvl", h.ip()), 60, 3600); level_file(level, ver, lh).write_bytes(lf)
         run_file(rid, ".events").write_bytes(ev); run_file(rid, ".replay.gz").write_bytes(rep)
         c.execute("insert or ignore into levels(level, version, hash, first_seen) values(?,?,?,?)", (level, ver, lh, time.time()))
-        c.execute("insert into runs(id, player, level, version, claimed, status, level_hash, events_hash, ticks, inputs, created) values(?,?,?,?,?,'queued',?,?,?,?,?)", (rid, p["id"], level, ver, ms, lh, eh, ticks, inputs, time.time()))
+        c.execute("insert into runs(id, player, level, version, claimed, status, level_hash, events_hash, ticks, inputs, created, client) values(?,?,?,?,?,'queued',?,?,?,?,?,?)", (rid, p["id"], level, ver, ms, lh, eh, ticks, inputs, time.time(), VALIDATOR.builds[j["gameHash"]] + " " + v[0]))
     WORKER.wake.set(); h.send(200, {"runId": rid, "status": "queued"})
 
 def run_status(h, c, q):
@@ -444,13 +482,13 @@ def get_replay(h, c, q):
     h.send(200, f.read_bytes(), "application/octet-stream")
 def health(h, c, q): h.send(200, {"ok": True, "gameHash": VALIDATOR.game_hash, "queued": c.execute("select count(*) from runs where status in ('queued','running')").fetchone()[0], "engineRunning": VALIDATOR.alive()})
 ROUTES = {("POST", "/v1/register"): register, ("POST", "/v1/runs"): submit, ("GET", "/v1/runs"): run_status, ("GET", "/v1/leaderboard"): board, ("GET", "/v1/me"): me, ("GET", "/v1/replay"): get_replay, ("GET", "/healthz"): health}
-LIMITS = Limits(); IN_USE = InUse(); FILES = threading.Lock(); STOPPING = threading.Event(); VALIDATOR = WORKER = None
+LIMITS = Limits(); STATS = Stats(); IN_USE = InUse(); FILES = threading.Lock(); STOPPING = threading.Event(); VALIDATOR = WORKER = None
 
 def serve():
     global VALIDATOR, WORKER
     for d in ("runs", "levels", "jobs"): (DATA / d).mkdir(parents=True, exist_ok=True)
     setup_db().close()
-    VALIDATOR = Validator(); WORKER = Worker(VALIDATOR); WORKER.start()
+    VALIDATOR = Validator(); WORKER = Worker(VALIDATOR); WORKER.start(); threading.Thread(target=STATS.loop, daemon=True).start()
     s = SocketServer(CFG["socket"], Handler) if CFG["socket"] else Server((CFG["host"], int(CFG["port"])), Handler)
     def bye(*_): STOPPING.set(); threading.Thread(target=s.shutdown).start()
     signal.signal(signal.SIGTERM, bye); signal.signal(signal.SIGINT, bye)

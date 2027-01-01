@@ -4,6 +4,9 @@
 #include "input.h"
 #include "plat.h"
 #include <android/log.h>
+#include <android/api-level.h>
+#include <android/looper.h>
+#include <sys/eventfd.h>
 #include <cstdio>
 #include <cstdlib>
 #include <dlfcn.h>
@@ -16,8 +19,37 @@ static void* ga; static std::string dir, libs, assemblyPath; static const char* 
 void platStart(void* gameAssembly, const std::string& assembly) { ga = gameAssembly; assemblyPath = assembly; }
 
 namespace android {
+// Android shows an app at 60 Hz until it asks for more, and the game's frame pacing takes what it finds at the start as the limit. Phones
+// remember an exception for the normal game, but the modded copy is a new app to them. Since Android 15 there is also a limit of 60 for
+// every game that does not ask for more on the surface it draws on. So the mod asks twice: the window for the fastest mode of the screen at
+// its current size, and the surface for that rate. The system still decides: with battery saver or a 60 Hz setting it stays at 60.
+static jclass unityPlayer; static int uiEvent = -1;
+static jobject surfaceIn(JNIEnv* e, jobject v, jclass SV, jclass VG, int depth) {     // the view Unity draws on
+  if (!v || depth > 8) return nullptr; if (e->IsInstanceOf(v, SV)) return v; if (!e->IsInstanceOf(v, VG)) return nullptr;
+  for (int i = 0, n = e->CallIntMethod(v, e->GetMethodID(VG, "getChildCount", "()I")); i < n; i++) { auto c = e->CallObjectMethod(v, e->GetMethodID(VG, "getChildAt", "(I)Landroid/view/View;"), i); if (auto r = surfaceIn(e, c, SV, VG, depth + 1)) return r; e->DeleteLocalRef(c); } return nullptr; }
+static int onUi(int fd, int, void*) {
+  uint64_t v; (void)!read(fd, &v, 8); JNIEnv* e = env(); if (!e || !unityPlayer || e->PushLocalFrame(64)) return 1; float from = 0, to = 0; bool set = false, drawn = false;
+  [&] { auto ok = [&] { return !e->ExceptionCheck(); }; auto call = [&](jobject o, const char* n, const char* s) { return e->CallObjectMethod(o, e->GetMethodID(e->GetObjectClass(o), n, s)); };
+    auto act = e->GetStaticObjectField(unityPlayer, e->GetStaticFieldID(unityPlayer, "currentActivity", "Landroid/app/Activity;")); if (!ok() || !act) return; auto win = call(act, "getWindow", "()Landroid/view/Window;"); auto wm = call(act, "getWindowManager", "()Landroid/view/WindowManager;"); if (!ok() || !win || !wm) return;
+    auto disp = call(wm, "getDefaultDisplay", "()Landroid/view/Display;"); if (!ok() || !disp) return; auto D = e->GetObjectClass(disp); auto now = e->CallObjectMethod(disp, e->GetMethodID(D, "getMode", "()Landroid/view/Display$Mode;")); auto all = (jobjectArray)e->CallObjectMethod(disp, e->GetMethodID(D, "getSupportedModes", "()[Landroid/view/Display$Mode;")); if (!ok() || !now || !all) return;
+    auto M = e->GetObjectClass(now); auto w = e->GetMethodID(M, "getPhysicalWidth", "()I"), h = e->GetMethodID(M, "getPhysicalHeight", "()I"), id = e->GetMethodID(M, "getModeId", "()I"), hz = e->GetMethodID(M, "getRefreshRate", "()F"); int W = e->CallIntMethod(now, w), H = e->CallIntMethod(now, h), best = e->CallIntMethod(now, id); from = e->CallFloatMethod(disp, e->GetMethodID(D, "getRefreshRate", "()F")); to = e->CallFloatMethod(now, hz);
+    for (int i = 0, n = e->GetArrayLength(all); i < n; i++) { auto m = e->GetObjectArrayElement(all, i); float r = e->CallFloatMethod(m, hz); if (e->CallIntMethod(m, w) == W && e->CallIntMethod(m, h) == H && r > to + 0.5f) { to = r; best = e->CallIntMethod(m, id); } e->DeleteLocalRef(m); } if (!ok() || to < 61) return;
+    auto at = call(win, "getAttributes", "()Landroid/view/WindowManager$LayoutParams;"); auto A = e->GetObjectClass(at); e->SetIntField(at, e->GetFieldID(A, "preferredDisplayModeId", "I"), best); e->SetFloatField(at, e->GetFieldID(A, "preferredRefreshRate", "F"), to);
+    e->CallVoidMethod(win, e->GetMethodID(e->GetObjectClass(win), "setAttributes", "(Landroid/view/WindowManager$LayoutParams;)V"), at); set = ok(); if (!set || android_get_device_api_level() < 30) return;
+    auto SV = e->FindClass("android/view/SurfaceView"), VG = e->FindClass("android/view/ViewGroup"); auto sv = surfaceIn(e, call(win, "getDecorView", "()Landroid/view/View;"), SV, VG, 0); if (!ok() || !sv) return;
+    auto sf = call(call(sv, "getHolder", "()Landroid/view/SurfaceHolder;"), "getSurface", "()Landroid/view/Surface;"); if (!ok() || !sf || !e->CallBooleanMethod(sf, e->GetMethodID(e->GetObjectClass(sf), "isValid", "()Z"))) return;
+    e->CallVoidMethod(sf, e->GetMethodID(e->GetObjectClass(sf), "setFrameRate", "(FI)V"), to, 0); drawn = ok(); }();
+  if (e->ExceptionCheck()) e->ExceptionClear(); e->PopLocalFrame(nullptr); static std::string last; std::string now = set ? "asked for " + std::to_string((int)(to + 0.5f)) + (drawn ? "" : " (window only)") : to < 61 ? "nothing faster" : "could not ask for more"; if (now != last) logf("screen: %.0f Hz now, %s", from, (last = now).c_str()); return 1;
+}
+void wantFastScreen() {
+#ifdef CBF_SELFTEST
+  if (getenv("EXO_CBF_NOFAST")) return;
+#endif
+  uint64_t one = 1; if (uiEvent >= 0) (void)!write(uiEvent, &one, 8); }
 void start(JavaVM* vm) {
-  jvm = vm; Dl_info i = {}; dladdr((void*)start, &i); libs = i.dli_fname ? i.dli_fname : ""; libs = libs.substr(0, libs.rfind('/') + 1);
+  jvm = vm; if (JNIEnv* e = env()) { if (auto c = e->FindClass("com/unity3d/player/UnityPlayer")) unityPlayer = (jclass)e->NewGlobalRef(c); else e->ExceptionClear(); }
+  if (auto l = ALooper_forThread(); l && (uiEvent = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK)) >= 0) ALooper_addFd(l, uiEvent, ALOOPER_POLL_CALLBACK, ALOOPER_EVENT_INPUT, onUi, nullptr);      // this runs on the thread that owns the window
+  Dl_info i = {}; dladdr((void*)start, &i); libs = i.dli_fname ? i.dli_fname : ""; libs = libs.substr(0, libs.rfind('/') + 1);
   std::string pkg = plat::read("/proc/self/cmdline"); pkg = pkg.substr(0, pkg.find('\0')); pkg = pkg.substr(0, pkg.find(':'));
 #ifdef CBF_SELFTEST                                     // test builds: a folder the PC can read, and settings from a file there
   dir = "/sdcard/Android/data/" + pkg + "/files"; mkdir(dir.c_str(), 0770); dir += "/exocbf/"; mkdir(dir.c_str(), 0770); std::string f = plat::read(dir + "env.txt"), l; for (char c : f + "\n") if (c != '\n') l += c; else { size_t q = l.find('='); if (q != std::string::npos) setenv(l.substr(0, q).c_str(), l.substr(q + 1).c_str(), 1); l.clear(); } return;

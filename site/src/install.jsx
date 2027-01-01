@@ -57,7 +57,7 @@ const HELP_PHONE = [
   ["The game starts, but I see no CBF message", <>The message appears once, the first time you reach the main menu. Look in Settings &gt; Advanced settings for the switch.</>],
   ["There is a game update", <>Google Play can't update the copy. Uninstall Exoracer, install it from Google Play, then open the ExoCBF app and make a new copy. If the app says that it does not support this version, you need a new version of the mod.</>],
   ["There is a new version of the mod", <>The game tells you in the main menu. Tap <b>Update</b> there, then <b>Update</b> in the ExoCBF app. Open the app again afterwards and tap <b>Update</b> once more, so that the new version gets into the game. You keep your login and your settings. If you have version 1.5.0, download the new file by hand once.</>],
-  ["Android says the app was not installed", <>The normal Exoracer may still be on the phone for another user or in a work profile. Uninstall it there too.</>],
+  ["Android says the app was not installed", <>Android may still keep a part of the normal Exoracer, for example when the app was archived. ExoCBF 1.5.3 shows a button that removes it. If the button does not appear, another copy is in Secure Folder, Dual apps, a private space, a work profile or another user of the phone. Uninstall it there too.</>],
   ["The login does not work", <>Log in with an email address. If you only used Google Play before, go back to the normal game, link an email address there and make the copy again.</>],
   ["Something else is wrong", <><a className="link" href={REPO + "/issues"}>Report the problem on GitHub.</a> Write down your phone model, your Android version and what you saw.</>],
 ];

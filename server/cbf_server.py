@@ -9,17 +9,18 @@ ExoCBF version.dll in server mode; see Validator below.
   cbf_server.py players                    list players         cbf_server.py ban|unban PLAYERID
   cbf_server.py levels                     list level files     cbf_server.py pin-level LEVELID VERSION HASH
 """
-import base64, collections, gzip, hashlib, http.client, json, os, re, secrets, shutil, signal, sqlite3, struct, subprocess, sys, threading, time
+import base64, collections, gzip, hashlib, http.client, ipaddress, json, os, re, secrets, shutil, signal, socket, sqlite3, struct, subprocess, sys, threading, time, unicodedata
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 CFG = {k: os.environ.get("CBF_" + k.upper(), v) for k, v in dict(
-    data="/var/lib/exo-cbf", game="/opt/exo-cbf/game", host="127.0.0.1", port="8787", validator_port="18787", idle_seconds="90", trust_proxy="0", rate="1").items()}
+    data="/var/lib/exo-cbf", game="/opt/exo-cbf/game", host="127.0.0.1", port="8787", socket="", validator_port="18787", idle_seconds="90", trust_proxy="0", rate="1", max_disk_mb="2000").items()}
 DATA, GAME = Path(CFG["data"]), Path(CFG["game"])
-MAX_BODY = 48 << 20; MAX_TICKS = 60 * 60 * 15; MAX_EVENTS = 200_000; REPLAY_VERSION = 20
+MAX_LEVEL = 8 << 20; MAX_REPLAY = 16 << 20; MAX_BODY = MAX_LEVEL + MAX_REPLAY + (2 << 20); MAX_TICKS = 60 * 60 * 15; MAX_EVENTS = 200_000; REPLAY_VERSION = 20
 ID = re.compile(r"[A-Za-z0-9_-]{1,64}\Z")
+RUN_ID = re.compile(r"[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}\Z")      # becomes a file name, also inside Wine, where names like CON are devices
 
 SCHEMA = """
 create table if not exists players(id integer primary key, name text not null, token_hash text not null unique, info text not null, banned integer not null default 0, created real not null);
@@ -29,6 +30,10 @@ create index if not exists runs_board on runs(level, version, status, time);
 create table if not exists levels(level text not null, version integer not null, hash text not null, pinned integer not null default 0, first_seen real not null, primary key(level, version, hash));
 """
 
+def setup_db():
+    c = db(); c.executescript(SCHEMA)
+    if "tries" not in [r["name"] for r in c.execute("pragma table_info(runs)")]: c.execute("alter table runs add column tries integer not null default 0")
+    return c
 def db():
     c = sqlite3.connect(DATA / "cbf.sqlite", timeout=20, isolation_level=None); c.row_factory = sqlite3.Row
     c.execute("pragma journal_mode=wal"); c.execute("pragma foreign_keys=on"); return c
@@ -82,6 +87,7 @@ class Reader:
         v = s.b[s.p:s.p + n].decode("utf-8", "replace"); s.p += n; return v
 
 def check_replay(b, run_id, level, version, claimed, ticks):
+    if len(b) > min(MAX_REPLAY, (64 << 10) + 256 * ticks): raise Bad("the replay file is too big for this run")      # real ones need about 85 bytes per tick; other players download this file
     try:
         r = Reader(b)
         if b[:4] != b"NYA~": raise Bad("bad replay file")
@@ -195,19 +201,34 @@ def judge(res, det, claimed, ticks):
 class Worker(threading.Thread):
     def __init__(self, validator): super().__init__(daemon=True); self.v = validator; self.wake = threading.Event()
     def run(self):
-        c = db(); c.execute("update runs set status='queued' where status='running'")
+        c = db(); cleaned = 0
+        # A run that was being replayed when the server went down gets one more chance. Without the limit, a run that crashes the server would do so for ever.
+        for r in c.execute("select * from runs where status='running' and tries>=2").fetchall():
+            c.execute("update runs set status='failed', error='server error, please tell the server owner' where id=?", (r["id"],)); self.forget(c, r); print(f"run {r['id']} given up after {r['tries']} interrupted tries", flush=True)
+        c.execute("update runs set status='queued' where status='running'")
         while True:
-            r = c.execute("select * from runs where status='queued' order by created limit 1").fetchone()
-            if not r: self.v.idle(); self.wake.wait(5); self.wake.clear(); continue
-            c.execute("update runs set status='running' where id=?", (r["id"],))
+            # the player with the fewest runs in the last hour comes first, so nobody can keep the others waiting
+            r = c.execute("""select * from runs r where status='queued' order by (select count(*) from runs x where x.player=r.player and x.status<>'queued' and x.created>?), created limit 1""", (time.time() - 3600,)).fetchone()
+            if not r:
+                if time.time() - cleaned > 3600: cleaned = time.time(); c.execute("delete from runs where status in ('rejected','failed') and created<?", (cleaned - 30 * 86400,))
+                self.v.idle(); self.wake.wait(5); self.wake.clear(); continue
+            c.execute("update runs set status='running', tries=tries+1 where id=?", (r["id"],))
             try: status, err, t, det = self.check(r)
             except Bad as e: status, err, t, det = "rejected", str(e), None, {}
             except Exception as e:
                 print("validator error:", repr(e), flush=True); status, err, t, det = "failed", "server error, please tell the server owner", None, {"exception": repr(e)}
+            if STOPPING.is_set(): return                                  # the engine was closed under this run: it is replayed after the restart
             c.execute("update runs set status=?, error=?, time=?, details=? where id=?", (status, err, t, json.dumps(det), r["id"]))
             if status == "accepted": self.keep_best(c, r)
-            else: run_file(r["id"], ".replay.gz").unlink(missing_ok=True)
+            else: self.forget(c, r)
             print(f"run {r['id']} player {r['player']} level {r['level']}-{r['version']}: {status} {err or t} {json.dumps(det)}", flush=True)
+    def forget(self, c, r):
+        """Deletes the files of a run that did not count, and its level file if no other run needs it."""
+        for s in (".replay.gz", ".events"): run_file(r["id"], s).unlink(missing_ok=True)
+        with FILES:
+            k = (r["level"], r["version"], r["level_hash"])
+            if c.execute("select 1 from runs where level=? and version=? and level_hash=? and status in ('queued','running','accepted','superseded')", k).fetchone(): return
+            if c.execute("delete from levels where level=? and version=? and hash=? and pinned=0", k).rowcount and k[2] != "none": level_file(*k).unlink(missing_ok=True)
     def check(self, r):
         ev = run_file(r["id"], ".events").read_bytes(); rep = gzip.decompress(run_file(r["id"], ".replay.gz").read_bytes())
         lf = level_file(r["level"], r["version"], r["level_hash"]).read_bytes() if r["level_hash"] != "none" else b""
@@ -227,12 +248,16 @@ class Worker(threading.Thread):
 
 def run_file(i, s): return DATA / "runs" / (i + s)
 def level_file(level, version, h): return DATA / "levels" / f"{level}-{version}-{h}.level"
+def storage_full():
+    used = sum(e.stat().st_size for d in ("runs", "levels") for e in os.scandir(DATA / d))
+    return used > int(CFG["max_disk_mb"]) << 20 or shutil.disk_usage(DATA).free < 2 << 30
 
 # ---- leaderboard ---------------------------------------------------------------------------------------------------
 def canonical(c, level, version):
-    """The level file that counts: pinned by the admin, else the one used by most players, else the oldest."""
+    """The level file that counts: pinned by the admin, else the game's own ("none", it can only be replayed if the level is part of the game),
+    else the first one with a verified run. Never the one with the most players: accounts are free, so that could be taken over."""
     r = c.execute("""select l.hash from levels l left join runs r on r.level=l.level and r.version=l.version and r.level_hash=l.hash and r.status in ('accepted','superseded')
-      where l.level=? and l.version=? group by l.hash order by l.pinned desc, count(distinct r.player) desc, l.first_seen limit 1""", (level, version)).fetchone()
+      where l.level=? and l.version=? group by l.hash having l.pinned or count(r.id) order by l.pinned desc, l.hash='none' desc, min(r.created) limit 1""", (level, version)).fetchone()
     return r["hash"] if r else "none"
 BOARD = """select r.*, p.name, p.info from runs r join players p on p.id=r.player where r.level=? and r.version=? and r.level_hash=? and r.status='accepted' and p.banned=0"""
 def run_json(r):
@@ -256,15 +281,48 @@ class Limits:
             q.append(now)
             if len(self.d) > 20000: self.d = collections.defaultdict(collections.deque, {k: v for k, v in self.d.items() if v and now - v[-1] < 3600})
 
+class InUse:
+    """How many requests run at the same time, per key."""
+    def __init__(self): self.n = collections.Counter(); self.l = threading.Lock()
+    def enter(self, key, limit):
+        with self.l:
+            if self.n[key] >= limit: raise Bad("the server is busy, try again later", 503)
+            self.n[key] += 1
+    def leave(self, key):
+        with self.l:
+            self.n[key] -= 1
+            if self.n[key] <= 0: del self.n[key]
+
+class Server(ThreadingHTTPServer):
+    daemon_threads = True; request_queue_size = 64; slots = threading.BoundedSemaphore(100)
+    def process_request(self, request, addr):
+        if not self.slots.acquire(blocking=False): return self.shutdown_request(request)
+        try: super().process_request(request, addr)
+        except BaseException: self.slots.release(); raise
+    def process_request_thread(self, request, addr):
+        try: super().process_request_thread(request, addr)
+        finally: self.slots.release()
+class SocketServer(Server):
+    """Listens on a file instead of a port, so the service needs no network at all."""
+    address_family = socket.AF_UNIX
+    def server_bind(self): Path(self.server_address).unlink(missing_ok=True); self.socket.bind(self.server_address); os.chmod(self.server_address, 0o666); self.server_name, self.server_port = "localhost", 0      # the folder decides who gets in
+
 class Handler(BaseHTTPRequestHandler):
-    server_version = "web"; sys_version = ""; protocol_version = "HTTP/1.1"; timeout = 60
+    server_version = "web"; sys_version = ""; protocol_version = "HTTP/1.1"; timeout = 20
     def log_message(self, *a): pass
     def ip(self):
         fwd = self.headers.get("X-Forwarded-For") if CFG["trust_proxy"] == "1" else None
-        return fwd.split(",")[-1].strip() if fwd else self.client_address[0]
+        a = fwd.split(",")[-1].strip() if fwd else self.client_address[0] if self.client_address else "local"
+        try: i = ipaddress.ip_address(a)
+        except ValueError: return a[:64]
+        if i.version == 6: return str(i.ipv4_mapped or ipaddress.ip_network((i, 64), strict=False))        # one customer owns a whole /64
+        return a
     def send(self, code, data, ctype="application/json"):
         b = data if isinstance(data, bytes) else json.dumps(data).encode()
-        self.send_response(code); self.send_header("Content-Type", ctype); self.send_header("Content-Length", str(len(b))); self.send_header("X-Content-Type-Options", "nosniff"); self.end_headers(); self.wfile.write(b)
+        self.send_response(code); self.send_header("Content-Type", ctype); self.send_header("Content-Length", str(len(b))); self.send_header("X-Content-Type-Options", "nosniff"); self.send_header("Connection", "close"); self.end_headers(); self.wfile.write(b)
+    def fail(self, code, msg):
+        try: self.send(code, {"error": msg})
+        except OSError: pass                             # the player is gone
     def player(self, c, need=True):
         t = self.headers.get("Authorization", ""); t = t[7:] if t.startswith("Bearer ") else ""
         p = c.execute("select * from players where token_hash=?", (hashlib.sha256(t.encode()).hexdigest(),)).fetchone() if t else None
@@ -272,45 +330,54 @@ class Handler(BaseHTTPRequestHandler):
         if need and p["banned"]: raise Bad("this account is banned", 403)
         return p
     def handle_any(self, method):
-        self.length = 0; c = None
+        # One request per connection: whatever follows it must never be read as the next request, because the proxy shares connections between players.
+        self.close_connection = True; self.length = 0; c = None; ip = self.ip(); inside = False
         try:
+            IN_USE.enter(ip, 10); inside = True
+            if "Transfer-Encoding" in self.headers or (method != "POST" and self.headers.get("Content-Length", "0") != "0"): raise Bad("bad request")
             u = urlparse(self.path); q = {k: v[0] for k, v in parse_qs(u.query).items()}; f = ROUTES.get((method, u.path))
             if method == "POST":
                 try: self.length = int(self.headers.get("Content-Length", "-1"))
                 except ValueError: self.length = -1
-                if not 0 <= self.length <= MAX_BODY: self.close_connection = True; raise Bad("the upload is too big", 413)
-            LIMITS.hit(("all", self.ip()), 240, 60)
-            if not f: self.close_connection = True; raise Bad("not found", 404)
+                if not 0 <= self.length <= MAX_BODY: raise Bad("the upload is too big", 413)
+            LIMITS.hit(("all", ip), 240, 60)
+            if not f: raise Bad("not found", 404)
             c = db(); f(self, c, q)
-        except Bad as e: self.close_connection = True; self.send(e.code, {"error": str(e)})
-        except (BrokenPipeError, ConnectionResetError, TimeoutError): self.close_connection = True
-        except Exception as e: print("request error:", self.path, repr(e), flush=True); self.close_connection = True; self.send(500, {"error": "server error"})
+        except Bad as e: self.fail(e.code, str(e))
+        except (BrokenPipeError, ConnectionResetError, TimeoutError): pass
+        except Exception as e: print("request error:", repr(self.path[:200]), repr(e)[:500], flush=True); self.fail(500, "server error")
         finally:
             if c: c.close()
+            if inside: IN_USE.leave(ip)
     def do_GET(self): self.handle_any("GET")
     def do_POST(self): self.handle_any("POST")
-    def body(self, limit):
+    def body(self, limit, seconds=20):
         if self.length > limit: raise Bad("the upload is too big", 413)
-        b = self.rfile.read(self.length)
-        if len(b) != self.length: raise Bad("incomplete upload")
-        return b
+        b, end = bytearray(), time.time() + seconds
+        while len(b) < self.length:
+            x = self.rfile.read1(min(self.length - len(b), 1 << 20))
+            if not x: raise Bad("incomplete upload")
+            b += x
+            if time.time() > end: raise Bad("the upload is too slow", 408)
+        return bytes(b)
 
 def level_args(q):
     if not ID.match(q.get("levelId", "")) or not re.fullmatch(r"\d{1,6}", q.get("levelVersion", "")): raise Bad("bad level")
     return q["levelId"], int(q["levelVersion"])
 def clean_info(j):
     s = lambda k: re.sub(r"[^A-Za-z0-9_.-]", "", str(j.get(k) or ""))[:64]
-    name = re.sub(r"[\x00-\x1f\x7f<>]", "", str(j.get("name") or "")).strip()[:24] or "Player"       # < > would be markup in the game's text labels
+    # < > would be markup in the game's text labels; categories C and Zl/Zp are control, invisible and direction-changing characters
+    name = "".join(x for x in str(j.get("name") or "")[:200] if x not in "<>" and unicodedata.category(x)[0] != "C" and unicodedata.category(x) not in ("Zl", "Zp")).strip()[:24].strip() or "Player"
     co = j.get("country"); co = co if isinstance(co, int) and 0 <= co < 400 else 0
     return name, json.dumps(dict(country=co, **{k: s(k) for k in ("playerIcon", "skin", "gliderSkin", "hookSkin", "trail", "secondaryTrail")}))
 def obj(b):
     try: j = json.loads(b)
-    except ValueError: raise Bad("bad data")
+    except (ValueError, RecursionError): raise Bad("bad data")
     if not isinstance(j, dict): raise Bad("bad data")
     return j
 
 def register(h, c, q):
-    LIMITS.hit(("reg", h.ip()), 20, 3600); name, info = clean_info(obj(h.body(8192))); t = secrets.token_urlsafe(32)
+    LIMITS.hit(("reg", h.ip()), 10, 3600); name, info = clean_info(obj(h.body(8192))); t = secrets.token_urlsafe(32)
     i = c.execute("insert into players(name, token_hash, info, created) values(?,?,?,?)", (name, hashlib.sha256(t.encode()).hexdigest(), info, time.time())).lastrowid
     h.send(200, {"playerId": i, "token": t})
 
@@ -321,13 +388,23 @@ def status_json(c, r):
     return o
 MIN_MOD = (1, 4, 2)                                      # older versions time input or the finish differently
 def submit(h, c, q):
-    p = h.player(c); LIMITS.hit(("run", p["id"]), 20, 60); js, ev, rep, lf = parse_upload(h.body(MAX_BODY)); j = obj(js)
+    p = h.player(c); LIMITS.hit(("run", p["id"]), 20, 60)
+    # Uploads are held in memory, so only a few at a time; the mod tries again when it gets a 503 or 429.
+    mine = "uploads " + h.ip(); IN_USE.enter(mine, 2)
+    try:
+        IN_USE.enter("uploads", 6)
+        try: take(h, c, p, h.body(MAX_BODY, 120))
+        finally: IN_USE.leave("uploads")
+    finally: IN_USE.leave(mine)
+def take(h, c, p, b):
+    js, ev, rep, lf = parse_upload(b); del b
+    if len(js) > 8192 or len(lf) > MAX_LEVEL or len(rep) > MAX_REPLAY: raise Bad("the upload is too big", 413)
+    j = obj(js)
     rid, level, ver, ms = j.get("runId"), j.get("levelId"), j.get("levelVersion"), j.get("timeMs")
-    if not (isinstance(rid, str) and ID.match(rid) and isinstance(level, str) and ID.match(level) and type(ver) is int and 0 <= ver < 10**6 and type(ms) is int and 0 < ms < 10**8): raise Bad("bad run data")
+    if not (isinstance(rid, str) and RUN_ID.match(rid) and isinstance(level, str) and ID.match(level) and type(ver) is int and 0 <= ver < 10**6 and type(ms) is int and 0 < ms < 10**8): raise Bad("bad run data")
     v = re.fullmatch(r"(\d{1,4})\.(\d{1,4})\.(\d{1,4})", str(j.get("mod")))
     if not v or tuple(map(int, v.groups())) < MIN_MOD: raise Bad("this server needs ExoCBF " + ".".join(map(str, MIN_MOD)) + " or newer, please update the mod")
     if j.get("gameHash") not in VALIDATOR.builds: raise Bad("your game version differs from the server's, update the game or ask the server owner to update")
-    if len(lf) > 16 << 20 or len(rep) > 24 << 20: raise Bad("the upload is too big", 413)
     ticks, inputs = check_events(ev); check_replay(rep, rid, level, ver, ms, ticks)
     old = c.execute("select * from runs where id=?", (rid,)).fetchone()
     if old:
@@ -336,13 +413,16 @@ def submit(h, c, q):
     eh = hashlib.sha256(ev[16:]).hexdigest()
     if inputs >= 4 and c.execute("select 1 from runs where level=? and version=? and events_hash=? and player<>?", (level, ver, eh, p["id"])).fetchone(): raise Bad("these inputs are a copy of another player's run")
     if c.execute("select count(*) from runs where status in ('queued','running')").fetchone()[0] > 200: raise Bad("the server is busy, try again later", 503)
+    if c.execute("select count(*) from runs where player=? and status in ('queued','running')", (p["id"],)).fetchone()[0] >= 10: raise Bad("your earlier runs are still being checked", 429)
+    if storage_full(): print("storage limit reached, run refused (CBF_MAX_DISK_MB)", flush=True); raise Bad("the server's storage is full, please tell the server owner", 503)
     lh = hashlib.sha256(lf).hexdigest()[:32] if lf else "none"
-    if lf and not level_file(level, ver, lh).exists():
-        LIMITS.hit(("lvl", p["id"]), 60, 3600); level_file(level, ver, lh).write_bytes(lf)
-    c.execute("insert or ignore into levels(level, version, hash, first_seen) values(?,?,?,?)", (level, ver, lh, time.time()))
-    name, info = clean_info(j); c.execute("update players set name=?, info=? where id=?", (name, info, p["id"]))
-    run_file(rid, ".events").write_bytes(ev); run_file(rid, ".replay.gz").write_bytes(gzip.compress(rep, 6))
-    c.execute("insert into runs(id, player, level, version, claimed, status, level_hash, events_hash, ticks, inputs, created) values(?,?,?,?,?,'queued',?,?,?,?,?)", (rid, p["id"], level, ver, ms, lh, eh, ticks, inputs, time.time()))
+    name, info = clean_info(j); c.execute("update players set name=?, info=? where id=?", (name, info, p["id"])); rep = gzip.compress(rep, 6)
+    with FILES:                                          # one at a time; the worker deletes level files nobody uses
+        if c.execute("select 1 from runs where id=?", (rid,)).fetchone(): raise Bad("this run is already being uploaded", 429)
+        if lf and not level_file(level, ver, lh).exists(): LIMITS.hit(("lvl", h.ip()), 60, 3600); level_file(level, ver, lh).write_bytes(lf)
+        run_file(rid, ".events").write_bytes(ev); run_file(rid, ".replay.gz").write_bytes(rep)
+        c.execute("insert or ignore into levels(level, version, hash, first_seen) values(?,?,?,?)", (level, ver, lh, time.time()))
+        c.execute("insert into runs(id, player, level, version, claimed, status, level_hash, events_hash, ticks, inputs, created) values(?,?,?,?,?,'queued',?,?,?,?,?)", (rid, p["id"], level, ver, ms, lh, eh, ticks, inputs, time.time()))
     WORKER.wake.set(); h.send(200, {"runId": rid, "status": "queued"})
 
 def run_status(h, c, q):
@@ -364,22 +444,22 @@ def get_replay(h, c, q):
     h.send(200, f.read_bytes(), "application/octet-stream")
 def health(h, c, q): h.send(200, {"ok": True, "gameHash": VALIDATOR.game_hash, "queued": c.execute("select count(*) from runs where status in ('queued','running')").fetchone()[0], "engineRunning": VALIDATOR.alive()})
 ROUTES = {("POST", "/v1/register"): register, ("POST", "/v1/runs"): submit, ("GET", "/v1/runs"): run_status, ("GET", "/v1/leaderboard"): board, ("GET", "/v1/me"): me, ("GET", "/v1/replay"): get_replay, ("GET", "/healthz"): health}
-LIMITS = Limits(); VALIDATOR = WORKER = None
+LIMITS = Limits(); IN_USE = InUse(); FILES = threading.Lock(); STOPPING = threading.Event(); VALIDATOR = WORKER = None
 
 def serve():
     global VALIDATOR, WORKER
     for d in ("runs", "levels", "jobs"): (DATA / d).mkdir(parents=True, exist_ok=True)
-    c = db(); c.executescript(SCHEMA); c.close()
+    setup_db().close()
     VALIDATOR = Validator(); WORKER = Worker(VALIDATOR); WORKER.start()
-    s = ThreadingHTTPServer((CFG["host"], int(CFG["port"])), Handler); s.daemon_threads = True
-    def bye(*_): threading.Thread(target=s.shutdown).start()
+    s = SocketServer(CFG["socket"], Handler) if CFG["socket"] else Server((CFG["host"], int(CFG["port"])), Handler)
+    def bye(*_): STOPPING.set(); threading.Thread(target=s.shutdown).start()
     signal.signal(signal.SIGTERM, bye); signal.signal(signal.SIGINT, bye)
-    print(f"ExoCBF server on {CFG['host']}:{CFG['port']}, game {VALIDATOR.game_hash[:12]}", flush=True)
+    print(f"ExoCBF server on {CFG['socket'] or CFG['host'] + ':' + CFG['port']}, game {VALIDATOR.game_hash[:12]}", flush=True)
     try: s.serve_forever()
     finally: VALIDATOR.stop()
 
 def admin(a):
-    c = db(); c.executescript(SCHEMA); show = lambda sql, *p: [print("  ".join(str(x) for x in r)) for r in c.execute(sql, p)]
+    c = setup_db(); show = lambda sql, *p: [print("  ".join(str(x) for x in r)) for r in c.execute(sql, p)]
     if a[0] == "runs": show("select r.id, r.level||'-'||r.version, coalesce(r.time, r.claimed), r.status, p.id, p.name, coalesce(r.error,'') from runs r join players p on p.id=r.player where ?='' or r.level=? order by r.level, r.time", *(a[1:2] or [""]) * 2)
     elif a[0] == "players": show("select id, name, case banned when 1 then 'BANNED' else '' end, datetime(created,'unixepoch') from players")
     elif a[0] == "levels": show("select l.level, l.version, l.hash, case l.pinned when 1 then 'PINNED' else '' end, (select count(distinct player) from runs r where r.level=l.level and r.version=l.version and r.level_hash=l.hash)||' players' from levels l")

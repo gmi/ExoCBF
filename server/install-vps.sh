@@ -26,7 +26,12 @@ install -d -m 755 $APP; install -d -m 700 -o $U -g $U $DATA
 if [ -n "$GAME" ] && [ "$(readlink -f "$GAME")" != "$(readlink -f $APP/game 2>/dev/null)" ]; then rm -rf $APP/game.new; cp -r "$GAME" $APP/game.new; rm -rf $APP/game; mv $APP/game.new $APP/game; fi
 install -m 644 cbf_server.py builds.txt $APP/; install -m 644 version.dll $APP/game/version.dll; rm -f $APP/game/cbf.ini $APP/game/cbf_runs.txt
 chown -R root:root $APP; chmod -R u=rwX,go=rX $APP; : > $APP/game/cbf.log; chown $U $APP/game/cbf.log
-if [ -n "$DOMAIN" ]; then HOST=127.0.0.1 PROXY=1 NET=$'# the game engine gets no internet access; players arrive through a proxy on localhost\nIPAddressDeny=any\nIPAddressAllow=localhost'; else HOST=0.0.0.0 PROXY=0 NET=""; fi
+SOCK=/run/exo-cbf/http.sock HEALTH=(http://127.0.0.1:$PORT/healthz)
+if [ -n "$DOMAIN" ]; then                                # no network at all: Caddy reaches the server through a socket file, and the game engine reaches nothing, not even other services on this machine
+  LISTEN="CBF_SOCKET=$SOCK CBF_TRUST_PROXY=1" HEALTH=(--unix-socket $SOCK http://localhost/healthz)
+  NET=$'ReadWritePaths=/run/exo-cbf\nPrivateNetwork=yes\nIPAddressDeny=any\nIPAddressAllow=localhost'
+  echo "d /run/exo-cbf 0750 $U caddy -" > /etc/tmpfiles.d/exo-cbf.conf; systemd-tmpfiles --create /etc/tmpfiles.d/exo-cbf.conf      # only the server and Caddy get in; made again at every boot
+else LISTEN="CBF_HOST=0.0.0.0 CBF_PORT=$PORT CBF_TRUST_PROXY=0" NET=""; fi
 
 cat > /etc/systemd/system/exo-cbf.service <<S
 [Unit]
@@ -34,13 +39,15 @@ Description=ExoCBF server (Exoracer click between frames leaderboard)
 After=network.target
 [Service]
 User=$U
-Environment=CBF_DATA=$DATA CBF_GAME=$APP/game CBF_HOST=$HOST CBF_PORT=$PORT CBF_TRUST_PROXY=$PROXY
+Environment=CBF_DATA=$DATA CBF_GAME=$APP/game $LISTEN
 ExecStart=/usr/bin/python3 -u $APP/cbf_server.py serve
 Restart=always
 RestartSec=3
 TimeoutStopSec=30
 MemoryMax=1500M
 TasksMax=400
+# when the game runs out of memory only the game is closed, not the server
+OOMPolicy=continue
 # other services on this machine come first
 CPUWeight=30
 Nice=5
@@ -54,19 +61,29 @@ PrivateDevices=yes
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectControlGroups=yes
+ProtectKernelLogs=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
 RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+SystemCallFilter=~@mount @module @raw-io @reboot @swap @obsolete @clock bpf perf_event_open userfaultfd keyctl add_key request_key
+SystemCallErrorNumber=EPERM
 CapabilityBoundingSet=
+UMask=0077
 $NET
 [Install]
 WantedBy=multi-user.target
 S
 if [ -n "$DOMAIN" ]; then
   # own file plus one import line, so an existing Caddy setup is left alone
-  install -d /etc/caddy/exo-cbf.d; printf '%s {\n\trequest_body {\n\t\tmax_size 50MB\n\t}\n\treverse_proxy 127.0.0.1:%s\n}\n' "$DOMAIN" "$PORT" > /etc/caddy/exo-cbf.d/site.caddy
+  install -d /etc/caddy/exo-cbf.d; printf '%s {\n\trequest_body {\n\t\tmax_size 27MB\n\t}\n\treverse_proxy unix/%s\n}\n' "$DOMAIN" "$SOCK" > /etc/caddy/exo-cbf.d/site.caddy
   C=/etc/caddy/Caddyfile; touch $C; N=$(mktemp /etc/caddy/.exocbf.XXXXXX); cat $C > "$N"
   if grep -q '^:80 {' $C && grep -q 'root \* /usr/share/caddy' $C; then : > "$N"; fi       # only the untouched default page is replaced
   grep -q 'exo-cbf.d' "$N" || printf '\nimport /etc/caddy/exo-cbf.d/*.caddy\n' >> "$N"
-  if ! caddy validate --config "$N" --adapter caddyfile >/tmp/exocbf-caddy.txt 2>&1; then tail -3 /tmp/exocbf-caddy.txt; rm -f "$N"; die "Caddy does not accept the new configuration. /etc/caddy/Caddyfile was not changed"; fi
+  if ! R=$(caddy validate --config "$N" --adapter caddyfile 2>&1); then tail -3 <<<"$R"; rm -f "$N"; die "Caddy does not accept the new configuration. /etc/caddy/Caddyfile was not changed"; fi
   if ! cmp -s "$N" $C; then [ -e $C.before-exocbf ] || cp -p $C $C.before-exocbf; cat "$N" > $C; fi; rm -f "$N"
   systemctl enable -q --now caddy; systemctl reload caddy
 fi
@@ -77,8 +94,8 @@ exec runuser -u $U -- env CBF_DATA=$DATA CBF_GAME=$APP/game python3 $APP/cbf_ser
 S
 chmod 755 /usr/local/bin/cbf-admin
 systemctl daemon-reload; systemctl enable -q exo-cbf; systemctl restart exo-cbf
-for _ in $(seq 20); do curl -fsS -m 2 "http://127.0.0.1:$PORT/healthz" >/dev/null 2>&1 && break; sleep 0.5; done
-curl -fsS -m 3 "http://127.0.0.1:$PORT/healthz" || { journalctl -u exo-cbf -n 20 --no-pager; die "the server did not start"; }
+for _ in $(seq 20); do curl -fsS -m 2 "${HEALTH[@]}" >/dev/null 2>&1 && break; sleep 0.5; done
+curl -fsS -m 3 "${HEALTH[@]}" || { journalctl -u exo-cbf -n 20 --no-pager; die "the server did not start"; }
 echo; echo "Testing the replay engine (the first start takes a little longer)..."
 runuser -u $U -- env -C $DATA CBF_DATA=$DATA CBF_GAME=$APP/game CBF_VALIDATOR_PORT=18788 python3 -c "import sys; sys.path.insert(0,'$APP'); sys.dont_write_bytecode=True; import cbf_server as s; v=s.Validator(); v.start(); v.stop()" || die "the replay engine does not run here, see $DATA/unity.log and $APP/game/cbf.log"
 if [ -n "$DOMAIN" ]; then A="https://$DOMAIN"; else A="http://$(curl -4fsS -m 4 https://api.ipify.org || echo YOUR-VPS-IP):$PORT"; echo "NOTE: plain HTTP. Player accounts and runs travel unencrypted; use --domain for HTTPS."; fi

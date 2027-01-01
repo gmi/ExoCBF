@@ -7,9 +7,12 @@ ExoCBF version.dll in server mode; see Validator below.
   cbf_server.py serve                      run the server
   cbf_server.py runs [levelId]             list runs            cbf_server.py delete-run RUNID
   cbf_server.py players                    list players         cbf_server.py ban|unban PLAYERID
+  cbf_server.py requests                   devices that want to use an account that another device made
+  cbf_server.py allow|deny CODE            answer such a request
+  cbf_server.py logout PLAYERID            no device can use this account any more, until it is allowed again
   cbf_server.py levels                     list level files     cbf_server.py pin-level LEVELID VERSION HASH
 """
-import base64, collections, gzip, hashlib, http.client, ipaddress, json, os, re, resource, secrets, shutil, signal, socket, sqlite3, struct, subprocess, sys, threading, time, unicodedata, zlib
+import base64, collections, contextlib, gzip, hashlib, http.client, ipaddress, json, os, re, resource, secrets, shutil, signal, socket, sqlite3, struct, subprocess, sys, threading, time, unicodedata, zlib
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -29,6 +32,8 @@ create table if not exists runs(id text primary key, player integer not null ref
 create index if not exists runs_board on runs(level, version, status, time);
 create table if not exists news(id integer primary key autoincrement, run text not null, level text not null, version integer not null, level_name text not null, player text not null,
   time integer not null, rank integer not null, best integer, created real not null);
+create table if not exists tokens(hash text primary key, player integer not null references players(id), created real not null);
+create table if not exists requests(code text primary key, user_id text not null, name text not null, system text not null, old integer, ticket text not null unique, denied integer not null default 0, created real not null);
 create table if not exists levels(level text not null, version integer not null, hash text not null, pinned integer not null default 0, first_seen real not null, primary key(level, version, hash));
 """
 
@@ -39,7 +44,19 @@ def setup_db():
     if "client" not in has("runs"): c.execute("alter table runs add column client text not null default ''")             # system and mod version, e.g. "linux 1.5.1"
     if "level_name" not in has("runs"): c.execute("alter table runs add column level_name text not null default ''")      # what the player's game calls the level, only for the message on Discord
     if "seen" not in has("players"): c.execute("alter table players add column seen real not null default 0")
+    # Accounts belong to a user of the game (user_id, empty until the mod has told it) and can have a token for each device. players.token_hash is the token from the time when
+    # there was only one: it is still filled, so an older version of this server would find its accounts, but only the table "tokens" decides. logout makes it unusable.
+    if "user_id" not in has("players"): c.execute("alter table players add column user_id text")
+    c.execute("create unique index if not exists players_user on players(user_id)")
+    c.execute("insert or ignore into tokens(hash, player, created) select token_hash, id, created from players where length(token_hash)=64")
     return c
+@contextlib.contextmanager
+def alone(c):
+    """Everything inside happens at once or not at all, and nobody else writes in between, cbf-admin included."""
+    c.execute("begin immediate")
+    try: yield
+    except BaseException: c.execute("rollback"); raise
+    c.execute("commit")
 def db():
     c = sqlite3.connect(DATA / "cbf.sqlite", timeout=20, isolation_level=None); c.row_factory = sqlite3.Row
     c.execute("pragma journal_mode=wal"); c.execute("pragma foreign_keys=on"); return c
@@ -110,6 +127,7 @@ def check_replay(b, run_id, level, version, claimed, ticks):
 XVFB = ["xvfb-run", "-a", "-s", "-screen 0 640x480x24 -nolisten tcp -extension GLX"]     # no OpenGL: not needed, and GPU drivers can crash Xvfb
 class Validator:
     """One headless game process. It is started when a run arrives and stopped after some idle time."""
+    screen, args = XVFB, ["-batchmode", "-nographics"]                     # cbf_video.py has others
     def __init__(self):
         self.proc = None; self.jobs = DATA / "jobs"; self.prefix = DATA / "wine"; self.runs = 0; self.used = 0
         self.port = int(CFG["validator_port"]); self.lock = threading.RLock()
@@ -146,7 +164,7 @@ class Validator:
     def launch(self):
         STATS.add("engine")
         self.stop(); self.jobs.mkdir(parents=True, exist_ok=True); log = open(DATA / "validator.log", "wb")
-        self.proc = subprocess.Popen([*XVFB, "wine", "Exoracer.exe", "-batchmode", "-nographics", "-logFile", "Z:" + str(DATA / "unity.log").replace("/", "\\")],
+        self.proc = subprocess.Popen([*self.screen, "wine", "Exoracer.exe", *self.args, "-logFile", "Z:" + str(DATA / "unity.log").replace("/", "\\")],
                                      cwd=GAME, env=self.env(), stdout=log, stderr=log, stdin=subprocess.DEVNULL, start_new_session=True)
         t0 = time.time(); self.runs = 0
         while time.time() - t0 < 60:
@@ -290,15 +308,15 @@ class Worker(threading.Thread):
             if err is None: return "accepted", None, res["time"], det
         return "rejected", err, None, det
     def keep_best(self, c, r):
-        """One run per player and level version: the fastest."""
-        rows = c.execute("select id from runs where player=? and level=? and version=? and level_hash=? and status='accepted' order by time, created", (r["player"], r["level"], r["version"], r["level_hash"])).fetchall()
+        """One run per player and level version: the fastest. The player is looked up again, because two accounts may have become one while the run was checked."""
+        rows = c.execute("select id from runs where player=(select player from runs where id=?) and level=? and version=? and level_hash=? and status='accepted' order by time, created", (r["id"], r["level"], r["version"], r["level_hash"])).fetchall()
         for x in rows[1:]:
             c.execute("update runs set status='superseded' where id=?", (x["id"],))
             for s in (".replay.gz", ".events"): run_file(x["id"], s).unlink(missing_ok=True)
 
     def tell(self, c, i):
         """Notes a run that reached the top 10 of its level. cbf_discord.py, a service of its own, reads these notes and posts them: this one has no network."""
-        r = c.execute("select r.*, p.name, p.banned from runs r join players p on p.id=r.player where r.id=?", (i,)).fetchone()
+        r = c.execute("select r.*, p.name, p.info, p.banned from runs r join players p on p.id=r.player where r.id=?", (i,)).fetchone()
         if not r or r["status"] != "accepted" or r["banned"]: return
         n = rank(c, r)
         if not 1 <= n <= 10: return
@@ -306,10 +324,21 @@ class Worker(threading.Thread):
         name = r["level_name"] or (c.execute("select level_name from runs where level=? and version=? and level_name<>'' order by created desc limit 1", (r["level"], r["version"])).fetchone() or [""])[0]      # older versions of the mod do not send it, but maybe another player's did
         best = c.execute("select min(r.time) from runs r join players p on p.id=r.player where r.level=? and r.version=? and r.level_hash=? and r.status in ('accepted','superseded') and p.banned=0 and r.id<>?", (r["level"], r["version"], r["level_hash"], i)).fetchone()[0]
         c.execute("insert into news(run, level, version, level_name, player, time, rank, best, created) values(?,?,?,?,?,?,?,?,?)", (i, r["level"], r["version"], name, r["name"], r["time"], n, best, time.time()))
+        if n == 1: ask_for_video(c.execute("select last_insert_rowid()").fetchone()[0], r)
         c.execute("delete from news where created<?", (time.time() - 7 * 86400,))
+
 
 def run_file(i, s): return DATA / "runs" / (i + s)
 def level_file(level, version, h): return DATA / "levels" / f"{level}-{version}-{h}.level"
+def ask_for_video(news, r):
+    """Leaves everything cbf_video.py needs, because the run's own files are deleted when the player gets faster. Only if that service is installed, it is the one the folder is made for."""
+    d = DATA / "videos"
+    try:
+        if not d.is_dir() or len(list(d.glob("*.json"))) >= 20: return
+        looks = json.loads(r["info"]); lf = level_file(r["level"], r["version"], r["level_hash"]).read_bytes() if r["level_hash"] != "none" else b""; rep = gzip.decompress(run_file(r["id"], ".replay.gz").read_bytes())
+        f = d / f"{news}.new"; f.write_text(json.dumps(dict(run=r["id"], level=r["level"], version=r["version"], time=r["time"], looks={k: looks.get(k) or "" for k in ("skin", "gliderSkin", "hookSkin", "trail", "secondaryTrail")},
+            file=base64.b64encode(lf).decode(), replay=base64.b64encode(gzip.compress(rep, 1)).decode()))); f.replace(f.with_suffix(".json"))
+    except (OSError, ValueError, EOFError, zlib.error) as e: print("no video job:", repr(e)[:200], flush=True)      # the run counts anyway
 def storage_used():
     n = 0
     for d in ("runs", "levels"):
@@ -420,7 +449,7 @@ class Handler(BaseHTTPRequestHandler):
         except OSError: pass                             # the player is gone
     def player(self, c, need=True):
         t = self.headers.get("Authorization", ""); t = t[7:] if t.startswith("Bearer ") else ""
-        p = c.execute("select * from players where token_hash=?", (hashlib.sha256(t.encode()).hexdigest(),)).fetchone() if t else None
+        p = owner_of(c, t)
         if need and not p: raise Bad("unknown account", 401)
         if need and p["banned"]: raise Bad("this account is banned", 403)
         if p and time.time() - p["seen"] > 600: c.execute("update players set seen=? where id=?", (time.time(), p["id"]))
@@ -474,10 +503,61 @@ def obj(b):
     if not isinstance(j, dict): raise Bad("bad data")
     return j
 
+# ---- accounts ----------------------------------------------------------------------------------------------------------
+# One account for each user of the game. The game's user id is public (it comes with every run on the official leaderboards), so it says whose account it is but never opens it:
+# that takes a token. The first device that names an id gets the account. Every other device gets a ticket, which is worth nothing until the owner of this server allows
+# it (cbf-admin allow CODE). Then the ticket is that device's token, so there is no answer with a token in it that could get lost on the way.
+USER_ID = re.compile(r"[A-Za-z0-9_.:-]{1,128}\Z"); CODE = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; ASK_DAYS, MAX_ASK = 7, 200
+def secret_hash(t): return hashlib.sha256(t.encode("utf-8", "replace")).hexdigest()
+def owner_of(c, token): return c.execute("select p.* from tokens t join players p on p.id=t.player where t.hash=?", (secret_hash(token),)).fetchone() if token else None
+def user_id(j):
+    if not isinstance(j["userId"], str) or not USER_ID.match(j["userId"]): raise Bad("bad user id")
+    return j["userId"]
+def tie(c, p, uid):
+    """Ties an account from before 1.5.7 to the first user it is used with. True if the account belongs to this user now."""
+    if p["user_id"] is None:
+        try: c.execute("update players set user_id=? where id=? and user_id is null", (uid, p["id"]))
+        except sqlite3.IntegrityError: return False      # the user has another account already
+    return c.execute("select user_id from players where id=?", (p["id"],)).fetchone()[0] == uid
+def merge(c, old, new):
+    """Everything of the account "old" goes to "new". Returns the levels that may have two runs of the same player now."""
+    c.execute("update runs set player=? where player=?", (new, old)); c.execute("update tokens set player=? where player=?", (new, old)); c.execute("update requests set old=null where old=?", (old,)); c.execute("delete from players where id=?", (old,))
+    return c.execute("select * from runs where player=? and status='accepted' group by level, version, level_hash having count(*)>1", (new,)).fetchall()
 def register(h, c, q):
-    LIMITS.hit(("reg", h.ip()), 10, 3600); name, info = clean_info(obj(h.body(8192))); t = secrets.token_urlsafe(32)
-    i = c.execute("insert into players(name, token_hash, info, created) values(?,?,?,?)", (name, hashlib.sha256(t.encode()).hexdigest(), info, time.time())).lastrowid
-    h.send(200, {"playerId": i, "token": t})
+    """Gives a device its token. The body names the user of the game, and has the device's ticket if it waits for the owner. A token in the header is one the device already has, from before 1.5.7."""
+    j = obj(h.body(8192)); name, info = clean_info(j); ip = h.ip()
+    if not j.get("userId"): LIMITS.hit(("reg", ip), 10, 3600); raise Bad("new accounts need ExoCBF 1.5.7 or newer, please update the mod")
+    uid = user_id(j); ticket = j["ticket"][:200] if isinstance(j.get("ticket"), str) else ""; me = h.player(c, False); double = []
+    if me and me["banned"] and me["user_id"] in (None, uid): tie(c, me, uid); raise Bad("this account is banned", 403)      # tied as well, so the ban stays with the user
+    with alone(c):
+        mine = me is not None and me["user_id"] in (None, uid); a = c.execute("select * from players where user_id=?", (uid,)).fetchone(); dev = owner_of(c, ticket); dev = dev if dev and a and dev["id"] == a["id"] else None
+        # keepOld: the token in the header is fine, but for somebody else who plays on this device
+        answer = lambda p, t: (200, {"playerId": p["id"], "token": t, "keepOld": me is not None and not mine})
+        if dev and dev["banned"]: raise Bad("this account is banned", 403)
+        if mine and (not a or a["id"] == me["id"]) and tie(c, me, uid): out = answer(me, h.headers["Authorization"][7:])
+        elif dev:
+            if mine: double = merge(c, me["id"], a["id"]); print(f"account {me['id']} is now part of account {a['id']}", flush=True)      # the device has shown a token for both
+            out = answer(a, ticket)
+        else: out = ask(c, ip, uid, ticket, name, j, me["id"] if mine else None) if a else None
+        if not out:
+            LIMITS.hit(("reg", ip), 10, 3600); t = secrets.token_urlsafe(32); now = time.time()
+            i = c.execute("insert into players(name, token_hash, info, created, user_id) values(?,?,?,?,?)", (name, secret_hash(t), info, now, uid)).lastrowid
+            c.execute("insert into tokens(hash, player, created) values(?,?,?)", (secret_hash(t), i, now)); out = answer({"id": i}, t)
+    for r in double: Worker.keep_best(None, c, r)
+    h.send(*out)
+def ask(c, ip, uid, ticket, name, j, old):
+    """The user has an account, and this device has not shown a token for it."""
+    r = c.execute("select * from requests where ticket=? and user_id=? and created>?", (secret_hash(ticket), uid, time.time() - ASK_DAYS * 86400)).fetchone()
+    if r and r["denied"]: raise Bad("the owner of the server did not allow this device", 403)
+    if r: return 202, {"code": r["code"], "ticket": ticket}
+    LIMITS.hit(("ask", ip), 5, 86400); c.execute("delete from requests where created<?", (time.time() - ASK_DAYS * 86400,))
+    if c.execute("select count(*) from requests where denied=0").fetchone()[0] >= MAX_ASK: raise Bad("too many devices wait for the owner of the server, try again later", 503)
+    ticket = secrets.token_urlsafe(32); system = j.get("system") if j.get("system") in ("windows", "linux", "mac", "android") else ""
+    while True:
+        code = "".join(secrets.choice(CODE) for _ in range(6))
+        if not c.execute("select 1 from requests where code=?", (code,)).fetchone(): break
+    c.execute("insert into requests(code, user_id, name, system, old, ticket, created) values(?,?,?,?,?,?,?)", (code, uid, name, system, old, secret_hash(ticket), time.time()))
+    print(f"request {code}: another device wants to use the account of {uid[:6]}... (cbf-admin requests)", flush=True); return 202, {"code": code, "ticket": ticket}
 
 def status_json(c, r):
     o = {"runId": r["id"], "status": "accepted" if r["status"] == "superseded" else r["status"]}
@@ -504,6 +584,7 @@ def take(h, c, p, b):
     if not v or tuple(map(int, v.groups())) < MIN_MOD: raise Bad("this server needs ExoCBF " + ".".join(map(str, MIN_MOD)) + " or newer, please update the mod")
     if not isinstance(j.get("gameHash"), str) or j["gameHash"] not in VALIDATOR.builds: raise Bad("your game version differs from the server's, update the game or ask the server owner to update")
     ticks, inputs = check_events(ev); check_replay(rep, rid, level, ver, ms, ticks)
+    if "userId" in j and not tie(c, p, user_id(j)): raise Bad("this account belongs to another user of the game", 409)      # mods before 1.5.7 do not say who plays
     old = c.execute("select * from runs where id=?", (rid,)).fetchone()
     if old:
         if old["player"] != p["id"]: raise Bad("this run was already uploaded by someone else")
@@ -559,7 +640,21 @@ def serve():
 def admin(a):
     c = setup_db(); show = lambda sql, *p: [print("  ".join(str(x) for x in r)) for r in c.execute(sql, p)]
     if a[0] == "runs": show("select r.id, r.level||'-'||r.version, coalesce(r.time, r.claimed), r.status, p.id, p.name, coalesce(r.error,'') from runs r join players p on p.id=r.player where ?='' or r.level=? order by r.level, r.time", *(a[1:2] or [""]) * 2)
-    elif a[0] == "players": show("select id, name, case banned when 1 then 'BANNED' else '' end, datetime(created,'unixepoch') from players")
+    elif a[0] == "players": show("select id, coalesce(user_id, '(no user id yet)'), name, case banned when 1 then 'BANNED' else '' end, datetime(created,'unixepoch'), (select count(*) from tokens where player=players.id)||' devices' from players")
+    elif a[0] == "requests":
+        rows = c.execute("""select r.*, p.id player, p.name account, p.banned, (select count(*) from runs where player=p.id and status='accepted') runs, o.name old_name from requests r left join players p on p.user_id=r.user_id left join players o on o.id=r.old
+          where r.denied=0 and r.created>? order by r.created""", (time.time() - ASK_DAYS * 86400,)).fetchall()
+        for r in rows: print(f"{r['code']}  {r['name']}  {r['user_id']}  {datetime.fromtimestamp(r['created'], timezone.utc):%Y-%m-%d %H:%M} UTC  {r['system'] or 'unknown system'}\n        wants account {r['player']} ({r['account']}, {r['runs']} runs{', BANNED' if r['banned'] else ''})" + (f", has the token of account {r['old']} ({r['old_name']}), which would be joined with it" if r["old"] else ""))
+        print("Anyone can name any user id. Ask the player for the code before you use: allow CODE" if rows else "no requests")
+    elif a[0] in ("allow", "deny") and len(a) == 2:
+        with alone(c):
+            r = c.execute("select r.*, p.id player, p.name account from requests r join players p on p.user_id=r.user_id where r.code=? and r.denied=0 and r.created>?", (a[1].strip().upper(), time.time() - ASK_DAYS * 86400)).fetchone()
+            if r and a[0] == "allow": c.execute("insert into tokens(hash, player, created) values(?,?,?)", (r["ticket"], r["player"], time.time())); c.execute("delete from requests where code=?", (r["code"],))
+            elif r: c.execute("update requests set denied=1 where code=?", (r["code"],))
+        print("no such request" if not r else f"done, this device can use account {r['player']} ({r['account']}, {r['user_id']}) now" if a[0] == "allow" else "done, this device is not allowed")
+    elif a[0] == "logout" and len(a) == 2:
+        with alone(c): n = c.execute("update players set token_hash='logged out '||id where id=?", (a[1],)).rowcount; c.execute("delete from tokens where player=?", (a[1],))
+        print("done" if n else "no such player")
     elif a[0] == "levels": show("select l.level, l.version, l.hash, case l.pinned when 1 then 'PINNED' else '' end, (select count(distinct player) from runs r where r.level=l.level and r.version=l.version and r.level_hash=l.hash)||' players' from levels l")
     elif a[0] == "delete-run" and len(a) == 2:
         n = c.execute("delete from runs where id=?", (a[1],)).rowcount

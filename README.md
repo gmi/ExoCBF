@@ -187,10 +187,17 @@ The server needs almost no memory while idle. A replay uses about 0.6 GB and the
 |---|---|
 | `cbf-admin runs` | list runs |
 | `cbf-admin delete-run ID` | remove a run |
-| `cbf-admin players` | list players |
+| `cbf-admin players` | list players with their user ids |
 | `cbf-admin ban ID` / `unban ID` | block or allow a player |
+| `cbf-admin requests` | list devices that want to use an account another device made |
+| `cbf-admin allow CODE` / `deny CODE` | answer such a request |
+| `cbf-admin logout ID` | log all devices out of an account |
 | `cbf-admin levels` | list uploaded level files |
 | `cbf-admin pin-level LEVEL VERSION HASH` | choose which file of a community level counts |
+
+Each user of the game has one account, and the first device that names the user gets it. Any other device shows its player a code and waits. User ids are
+public, so ask the player for the code before you allow it. If a stranger made the account first, use `logout`, then `allow` the real player's code. The
+stranger's runs stay, remove them with `delete-run`. Requests end after 7 days.
 
 </details>
 
@@ -210,6 +217,10 @@ To post runs on Discord, create `/etc/exo-cbf/discord.json` with two webhooks an
 
 Every run that reaches the top 10 of its level is posted: levels of generation 1 to 3 to the first webhook, all others to the second.
 The tracker is a service of its own (`exo-cbf-discord`), because the server has no internet access.
+
+First places come with a video of up to 15 seconds. Another service (`exo-cbf-video`) films the run in the game's own replay viewer,
+without a graphics card. The video is deleted as soon as it was sent. This needs about 2 GB of disk space, and 1.5 to 2.5 GB of memory for up to a
+minute per video. `--no-video` switches it off.
 
 </details>
 
@@ -252,7 +263,9 @@ Yes, but it keeps the normal timing of 60 times per second.
 
 <details>
 <summary><b>What does the server get from me?</b></summary><br>
-Your display name, country, equipped skins, the system you play on (shown as a phone or a computer in the leaderboard), and the inputs and replay of CBF runs that beat your own best on that level. Slower runs stay on your device. For community levels also the level file and its name.
+Your user id in the game, display name, country, equipped skins, the system you play on (shown as a phone or a computer in the leaderboard), and the inputs and replay of CBF runs that beat your own best on that level. Slower runs stay on your device. For community levels also the level file and its name.
+
+The user id ties your CBF account to you. The leaderboard does not show it. The mod never reads or sends your login.
 </details>
 
 <details>
@@ -263,7 +276,7 @@ The mod only installs files that are signed with the key of this project. Somebo
 
 <details>
 <summary><b>Can someone still cheat?</b></summary><br>
-The server proves that the inputs give that time. It can not prove that a human made them, so a bot or slow motion with valid inputs passes. Players are also not checked against Steam, so names can be copied.
+The server proves that the inputs give that time. It can not prove that a human made them, so a bot or slow motion with valid inputs passes. Players are also not checked against Steam, so names can be copied. User ids are public in the game, so somebody could make a CBF account with your id before you do. The owner of the server can take it back.
 </details>
 
 <details>

@@ -3,12 +3,13 @@
 #   ./install-vps.sh --game /root/Exoracer --domain cbf.example.com     HTTPS through Caddy (recommended)
 #   ./install-vps.sh --game /root/Exoracer                              plain HTTP on port 8787
 #   --panel panel.example.com    also a web page with a password that shows how the server is doing (needs --domain). Set the password with cbf-panel-password
-# Discord: put your webhooks in /etc/exo-cbf/discord.json (see cbf_discord.py) and run this again. Runs that reach the top 10 are posted there.
+# Discord: put your webhooks in /etc/exo-cbf/discord.json (see cbf_discord.py) and run this again. Runs that reach the top 10 are posted there, first places with a
+#   video. --no-video switches the videos off (they need 2 GB for a second copy of Wine's files, and 1.5 GB of memory for about 20 seconds each)
 # --game is your copy of the Windows version of Exoracer. It is needed for the replays and must be the version the players have.
 # Run it again with a new --game folder after a game update. Data in /var/lib/exo-cbf is kept.
 set -euo pipefail; cd "$(dirname "$(readlink -f "$0")")"
-APP=/opt/exo-cbf DATA=/var/lib/exo-cbf GAME="" DOMAIN="" PANEL="" PORT=8787 U=exocbf
-while [ $# -gt 0 ]; do case "$1" in --game) GAME="${2:?}"; shift;; --domain) DOMAIN="${2:?}"; shift;; --panel) PANEL="${2:?}"; shift;; --port) PORT="${2:?}"; shift;; *) sed -n '2,10p' "$0"; exit 1;; esac; shift; done
+APP=/opt/exo-cbf DATA=/var/lib/exo-cbf GAME="" VIDEO=1 DOMAIN="" PANEL="" PORT=8787 U=exocbf
+while [ $# -gt 0 ]; do case "$1" in --game) GAME="${2:?}"; shift;; --domain) DOMAIN="${2:?}"; shift;; --panel) PANEL="${2:?}"; shift;; --port) PORT="${2:?}"; shift;; --no-video) VIDEO="";; *) sed -n '2,11p' "$0"; exit 1;; esac; shift; done
 die() { echo "ERROR: $*" >&2; exit 1; }
 [ "$(id -u)" = 0 ] || die "run this with sudo"
 [ "$(uname -m)" = x86_64 ] || die "the game needs an x86-64 server, this one is $(uname -m)"
@@ -21,14 +22,15 @@ grep -qw fma /proc/cpuinfo || echo "WARNING: this CPU has no FMA instructions. P
 
 export DEBIAN_FRONTEND=noninteractive; apt-get update -q
 # --no-upgrade: never touch the version of something this server already uses
-apt-get install -y -q --no-upgrade --no-install-recommends wine wine64 xvfb xauth python3 curl ca-certificates $([ -z "$DOMAIN" ] || echo caddy)
+[ -f /etc/exo-cbf/discord.json ] || VIDEO=""
+apt-get install -y -q --no-upgrade --no-install-recommends wine wine64 xvfb xauth python3 curl ca-certificates $([ -z "$DOMAIN" ] || echo caddy) $([ -z "$VIDEO" ] || echo ffmpeg libgl1 libgl1-mesa-dri)
 V=$(wine --version 2>/dev/null | sed 's/wine-\([0-9]*\).*/\1/'); [ "${V:-0}" -ge 9 ] || echo "WARNING: Wine ${V:-?} is old. This was tested with Wine 10; Ubuntu 24.04 or newer is recommended."
 
 id $U >/dev/null 2>&1 || useradd --system --home-dir $DATA --shell /usr/sbin/nologin $U
 systemctl stop exo-cbf 2>/dev/null || true
 install -d -m 755 $APP; install -d -m 700 -o $U -g $U $DATA
 if [ -n "$GAME" ] && [ "$(readlink -f "$GAME")" != "$(readlink -f $APP/game 2>/dev/null)" ]; then rm -rf $APP/game.new; cp -r "$GAME" $APP/game.new; rm -rf $APP/game; mv $APP/game.new $APP/game; fi
-install -m 644 cbf_server.py cbf_panel.py panel.html cbf_discord.py discord.png builds.txt $APP/; rm -rf $APP/sim; [ ! -d sim ] || { install -d $APP/sim; install -m 755 sim/sim-* $APP/sim/; install -m 644 sim/GAME $APP/sim/; }      # checks most runs without the game
+install -m 644 cbf_server.py cbf_panel.py panel.html cbf_discord.py cbf_video.py discord.png builds.txt $APP/; rm -rf $APP/video; [ ! -d video ] || cp -r video $APP/video; rm -rf $APP/sim; [ ! -d sim ] || { install -d $APP/sim; install -m 755 sim/sim-* $APP/sim/; install -m 644 sim/GAME $APP/sim/; }      # checks most runs without the game
 install -m 644 version.dll $APP/game/version.dll; rm -f $APP/game/cbf.ini $APP/game/cbf_runs.txt
 chown -R root:root $APP; chmod -R u=rwX,go=rX $APP; : > $APP/game/cbf.log; chown $U $APP/game/cbf.log
 SOCK=/run/exo-cbf/http.sock HEALTH=(http://127.0.0.1:$PORT/healthz)
@@ -131,6 +133,58 @@ WantedBy=multi-user.target
 S
   printf '#!/bin/sh\n# sets the password of the web panel\nexec env CBF_DATA=%s CBF_GAME=%s/game CBF_USER=%s PYTHONDONTWRITEBYTECODE=1 python3 %s/cbf_panel.py password\n' $DATA $APP $U $APP > /usr/local/bin/cbf-panel-password; chmod 755 /usr/local/bin/cbf-panel-password
 fi
+systemctl disable --now exo-cbf-video 2>/dev/null || true
+if [ -z "$VIDEO" ]; then rm -rf $DATA/videos /etc/systemd/system/exo-cbf-video.service /var/lib/exo-cbf-video; else
+  install -d -m 700 -o $U -g $U $DATA/videos                # this folder tells the server to leave jobs
+  # its own process with a second game: it has no network, and everything else on this machine comes first
+  cat > /etc/systemd/system/exo-cbf-video.service <<S
+[Unit]
+Description=ExoCBF video maker (films runs that took first place, for the Discord tracker)
+After=exo-cbf.service
+[Service]
+User=$U
+StateDirectory=exo-cbf-video
+StateDirectoryMode=0700
+Environment=CBF_DATA=/var/lib/exo-cbf-video CBF_VIDEOS=$DATA/videos CBF_GAME=$APP/game CBF_IDLE_SECONDS=45 PYTHONDONTWRITEBYTECODE=1
+ExecStart=/usr/bin/python3 -u $APP/cbf_video.py serve
+Restart=always
+RestartSec=15
+TimeoutStopSec=30
+MemoryMax=2500M
+TasksMax=400
+OOMPolicy=continue
+CPUQuota=400%
+CPUWeight=10
+Nice=15
+OOMScoreAdjust=800
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=$DATA/videos $APP/game/cbf.log
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+IPAddressDeny=any
+IPAddressAllow=localhost
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ProtectKernelLogs=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+SystemCallFilter=~@mount @module @raw-io @reboot @swap @obsolete @clock bpf perf_event_open userfaultfd keyctl add_key request_key
+SystemCallErrorNumber=EPERM
+CapabilityBoundingSet=
+UMask=0077
+[Install]
+WantedBy=multi-user.target
+S
+fi
 if [ -f /etc/exo-cbf/discord.json ]; then
   chown root:root /etc/exo-cbf/discord.json; chmod 600 /etc/exo-cbf/discord.json      # whoever has the webhooks can post in the channels
   # its own process, because it needs the internet and the server must not have it. It can read the data, but write only its own note of what was posted
@@ -144,7 +198,9 @@ User=$U
 LoadCredential=discord.json:/etc/exo-cbf/discord.json
 StateDirectory=exo-cbf-discord
 StateDirectoryMode=0700
-Environment=CBF_DATA=$DATA CBF_GAME=$APP/game CBF_DISCORD=%d/discord.json CBF_DISCORD_STATE=/var/lib/exo-cbf-discord/last PYTHONDONTWRITEBYTECODE=1
+Environment=CBF_DATA=$DATA CBF_GAME=$APP/game CBF_DISCORD=%d/discord.json CBF_DISCORD_STATE=/var/lib/exo-cbf-discord/last CBF_VIDEOS=$DATA/videos PYTHONDONTWRITEBYTECODE=1
+# to delete the videos it has sent
+ReadWritePaths=$([ -z "$VIDEO" ] || echo $DATA/videos)
 ExecStart=/usr/bin/python3 -u $APP/cbf_discord.py serve
 Restart=always
 RestartSec=15
@@ -193,12 +249,13 @@ if [ -n "$DOMAIN" ]; then
 fi
 cat > /usr/local/bin/cbf-admin <<S
 #!/bin/sh
-# e.g. cbf-admin runs | players | delete-run ID | ban ID
+# e.g. cbf-admin runs | players | delete-run ID | ban ID | requests | allow CODE | deny CODE | logout ID
 exec runuser -u $U -- env CBF_DATA=$DATA CBF_GAME=$APP/game python3 $APP/cbf_server.py "\$@"
 S
 chmod 755 /usr/local/bin/cbf-admin
 systemctl daemon-reload; systemctl enable -q exo-cbf; systemctl restart exo-cbf
 [ -z "$PANEL" ] || { systemctl enable -q exo-cbf-panel; systemctl restart exo-cbf-panel; }; [ -n "$PANEL" ] || ! systemctl is-enabled -q exo-cbf-panel 2>/dev/null || systemctl restart exo-cbf-panel
+[ -z "$VIDEO" ] || { systemctl enable -q exo-cbf-video; systemctl restart exo-cbf-video; }
 [ ! -f /etc/exo-cbf/discord.json ] || { systemctl enable -q exo-cbf-discord; systemctl restart exo-cbf-discord; }
 for _ in $(seq 20); do curl -fsS -m 2 "${HEALTH[@]}" >/dev/null 2>&1 && break; sleep 0.5; done
 curl -fsS -m 3 "${HEALTH[@]}" || { journalctl -u exo-cbf -n 20 --no-pager; die "the server did not start"; }

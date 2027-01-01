@@ -13,7 +13,7 @@ def http_(m, path, body=None, token=None, ip=None):
     finally: c.close()
     try: return r.status, json.loads(b)
     except ValueError: return r.status, b
-def reg(name, **k): return http_("POST", "/v1/register", json.dumps({"name": name, **k}))[1].get("token")
+def reg(name, **k): return http_("POST", "/v1/register", json.dumps({"name": name, "userId": uuid.uuid4().hex, **k}))[1].get("token")
 part = lambda b: struct.pack("<I", len(b)) + b
 GH = http_("GET", "/healthz")[1]["gameHash"]
 d = sqlite3.connect(f"file:{DATA}/cbf.sqlite?mode=ro", uri=True); d.row_factory = sqlite3.Row

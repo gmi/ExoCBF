@@ -9,7 +9,7 @@ def http_(m, p, b=None, t=None):
 part = lambda b: struct.pack("<I", len(b)) + bytes(b); GH = http_("GET", "/healthz")[1]["gameHash"]
 r = sqlite3.connect(f"file:{DATA}/cbf.sqlite?mode=ro", uri=True).execute("select id,time from runs where level=? and status='accepted' and level_hash='none'", (L,)).fetchone(); EV = open(f"{DATA}/runs/{r[0]}.events", "rb").read(); REP = gzip.open(f"{DATA}/runs/{r[0]}.replay.gz").read()
 def send(level, lf, name="c"):
-    t = http_("POST", "/v1/register", json.dumps({"name": name}))[1]["token"]; i = str(uuid.uuid4()); b = bytearray(REP); b[9:45] = i.encode(); b[46:82] = level.encode()
+    t = http_("POST", "/v1/register", json.dumps({"name": name, "userId": uuid.uuid4().hex}))[1]["token"]; i = str(uuid.uuid4()); b = bytearray(REP); b[9:45] = i.encode(); b[46:82] = level.encode()
     g = http_("POST", "/v1/runs", b"CBF1" + part(json.dumps(dict(runId=i, levelId=level, levelVersion=1, timeMs=r[1], gameHash=GH, mod="1.5.1", name=name)).encode()) + part(EV) + part(b) + part(lf), t); t0 = time.time()
     while g[0] == 200 and g[1]["status"] in ("queued", "running") and time.time() - t0 < 60: time.sleep(.2); g = http_("GET", "/v1/runs?runId=" + i, None, t)
     return g[1].get("status"), g[1].get("error", ""), g[1].get("rank")

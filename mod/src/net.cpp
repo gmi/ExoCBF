@@ -13,7 +13,7 @@
 #include <mutex>
 #include <thread>
 namespace net {
-struct Job { std::string method, path, body; std::function<void(Reply)> done; };
+struct Job { std::string method, path, body, token; std::function<void(Reply)> done; };
 static std::mutex mx; static std::condition_variable cv; static std::deque<Job> jobs; static std::deque<std::function<void()>> ready;
 static std::string base, token;
 // Requests to the leaderboard server are given as a path. A full address goes to someone else, who must never see the player's token.
@@ -94,7 +94,7 @@ static Reply run(const Job& j, const std::string& tok) {
 #endif
 static void worker() {
   for (;;) {
-    Job j; std::string t; { std::unique_lock l(mx); cv.wait(l, [] { return !jobs.empty(); }); j = std::move(jobs.front()); jobs.pop_front(); t = foreign(j.path) ? "" : token; }
+    Job j; std::string t; { std::unique_lock l(mx); cv.wait(l, [] { return !jobs.empty(); }); j = std::move(jobs.front()); jobs.pop_front(); t = foreign(j.path) ? "" : j.token; }
     Reply r = run(j, t); std::lock_guard l(mx); ready.push_back([d = std::move(j.done), r = std::move(r)] { if (d) d(r); });
   }
 }
@@ -106,9 +106,10 @@ static Url split(const std::string& u) {
 #endif
 static void begin() { static bool started; if (!started) { started = true; for (int i = 0; i < 2; i++) std::thread(worker).detach(); } }
 void configure(const std::string& u) { base = u; }
-void setToken(const std::string& t) { std::lock_guard l(mx); token = t; }
+void setToken(const std::string& t) { token = t; }
 bool configured() { return !base.empty(); }
-void request(std::string m, std::string p, std::string b, std::function<void(Reply)> d) { begin(); { std::lock_guard l(mx); jobs.push_back({std::move(m), std::move(p), std::move(b), std::move(d)}); } cv.notify_one(); }
+void requestAs(const std::string& t, std::string m, std::string p, std::string b, std::function<void(Reply)> d) { begin(); { std::lock_guard l(mx); jobs.push_back({std::move(m), std::move(p), std::move(b), t, std::move(d)}); } cv.notify_one(); }
+void request(std::string m, std::string p, std::string b, std::function<void(Reply)> d) { requestAs(token, std::move(m), std::move(p), std::move(b), std::move(d)); }
 void pump() { for (;;) { std::function<void()> f; { std::lock_guard l(mx); if (ready.empty()) return; f = std::move(ready.front()); ready.pop_front(); } f(); } }
 }
 std::string jsonStr(const std::string& s) {

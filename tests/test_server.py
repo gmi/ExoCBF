@@ -8,7 +8,7 @@ def http_(m, path, body=None, token=None):
     c = (http.client.HTTPSConnection if URL.scheme == "https" else http.client.HTTPConnection)(URL.hostname, URL.port, timeout=30); c.request(m, path, body, {"Authorization": "Bearer " + token} if token else {}); r = c.getresponse(); b = r.read(); c.close()
     try: return r.status, json.loads(b)
     except ValueError: return r.status, b
-def reg(name): return http_("POST", "/v1/register", json.dumps({"name": name, "country": 5}))[1]["token"]
+def reg(name): return http_("POST", "/v1/register", json.dumps({"name": name, "country": 5, "userId": uuid.uuid4().hex}))[1]["token"]
 part = lambda b: struct.pack("<I", len(b)) + b
 GH = http_("GET", "/healthz")[1]["gameHash"]
 def send(tok, level, ver, ms, ev, rep, lf=b"", rid=None, gh=GH, mod="1.4.2"):

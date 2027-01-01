@@ -106,12 +106,21 @@ static void watchBoard() {
   void* it = at<void*>(rb, oI); void* mr = at<void*>(it, oR); o += mr ? " || own row: " + row(mr) + " position " + std::to_string(at<int>(it, oPos)) : " || no own row";
   if (o != lastText) { lastText = o; logf("selftest: BOARD %s", o.c_str()); }
 }
+// EXO_CBF_USER=ID: who is logged in to the game. "none": nobody. Without it, a new made-up user at every start, because a user can only have one account. The file user.txt in the
+// game folder changes it while the game runs.
+static void beUser() {
+  static std::string id = plat::env("EXO_CBF_USER"); static uint64_t next; if (id.empty()) id = "test" + plat::sha256(std::to_string(plat::now()) + std::to_string(std::time(nullptr)) + plat::gameDir()).substr(0, 24);
+  if (plat::ms() < next) return; next = plat::ms() + 200; std::istringstream f(plat::read(plat::gameDir() + "user.txt")); if (std::string w; f >> w) id = w;
+  auto d = il2::invoke(C.dataGet, nullptr, nullptr); if (!d) return; bool none = id == "none"; if (none) return il2::setRef(d, F.dcUser, nullptr);
+  if (!at<void*>(d, F.dcUser)) { auto c = il2::cls(N, "User"); auto x = il2::newObject(c); il2::invoke(il2::method(c, ".ctor", 0), x, nullptr); il2::setRef(d, F.dcUser, x); }
+  if (userId() != id) { il2::setRef(user(), F.uId, il2::str(id)); il2::setRef(user(), F.uName, il2::str("Tester " + id.substr(0, 8))); }
+}
 static void frame() {
 #ifdef __ANDROID__
   openPhoneSettings();
 #endif
   clockLog(); if (bare()) return;                                    // from the per-frame pump
-  if (!on || cur >= plans.size()) return;
+  if (on) beUser(); if (!on || cur >= plans.size()) return;
   if (plans[0].in.empty() && wait % 30 == 0) toFront();
   if (opened && plans[0].in.empty() && plat::ms() % 500 < 40) {      // hide the loading spinner that only a login would close
     static MI get = il2::method(il2::cls(N, "SpinnerController"), "get_Instance", 0), go = il2::method(il2::cls("UnityEngine", "Component"), "get_gameObject", 0), act = il2::method(il2::cls("UnityEngine", "GameObject"), "SetActive", 1);

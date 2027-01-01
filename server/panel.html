@@ -29,6 +29,7 @@ button, input, select { font: inherit; color: inherit; background: var(--card); 
 <div class="stack" id="all">
   <section class="tiles" id="tiles" aria-label="Overview"></section>
   <section class="card"><h2>Needs attention</h2><div id="problems"></div></section>
+  <section class="card"><h2>Devices that wait for you</h2><p class="dim small">These players have an account, and want to use it on another device too. Anyone can name any user id, so ask the player for the code first. Then run the command on the server, or the same with deny.</p><div class="scroll"><table id="requests"></table></div></section>
   <div class="two">
     <section class="card"><div class="bar"><h2>Runs per day</h2><div class="legend" id="legend"></div></div><div id="days"></div><details><summary>Show as a table</summary><div class="scroll"><table id="daysT"></table></div></details></section>
     <section class="card"><div class="bar"><h2>Requests per hour</h2><span class="dim small">last 48 hours</span></div><div id="hours"></div><details><summary>Show as a table</summary><div class="scroll"><table id="hoursT"></table></div></details></section>
@@ -99,6 +100,7 @@ function draw() {
   if (!document.activeElement?.closest?.("#hours")) { columns($("hours"), H, [["ok", "requests", "var(--s1)"]], "Requests per hour, last 48 hours", hour, 12); table("hoursT", ["Hour", "#Requests", "#Refused"], H.slice().reverse().map((x) => [hour(x, true), x.requests, x.refused]), ""); }
   runs(); $("pn").textContent = (d.player_count || 0) > 200 ? "the 200 most recent" : "";
   table("players", ["Player", "#Number", "#Runs", "#Accepted", "#Current bests", "Last run", "Last seen", "Joined"], (d.players || []).map((p) => [p.banned ? el("span", {}, p.name, " ", el("span", { class: "dim" }, "(blocked)")) : p.name, p.id, p.runs, p.good || 0, p.boards || 0, p.last ? time(p.last, d.now) : "never", p.seen ? time(p.seen, d.now) : "–", time(p.created, d.now)]), "No players yet.");
+  table("requests", ["Code", "Name sent", "User id", "Account", "System", "Asked", "To allow it"], (d.requests || []).map((r) => [el("b", {}, r.code), r.name, r.user_id, `${r.account}, number ${r.player}${r.banned ? " (blocked)" : ""}`, SYS[r.system] || "–", time(r.created, d.now), el("code", {}, "cbf-admin allow " + r.code)]), "None.");
   table("levels", ["Level", "#Players", "#Accepted runs", "#Best time"], (d.levels || []).map((l) => [level(l), l.players, l.runs, sec(l.best)]), "No runs yet.");
   table("refused", ["Reason", "#Times", "Last"], (d.refused || []).map((r) => [wide(r[0]), r[1], time(r[2], d.now)]), "None.");
 }

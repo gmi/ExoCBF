@@ -4,6 +4,7 @@
 namespace net {
 struct Reply { int status = 0; std::string body; };    // status 0 = could not connect
 void request(std::string method, std::string path, std::string body, std::function<void(Reply)> done);   // done runs on the main thread
+void requestAs(const std::string& token, std::string method, std::string path, std::string body, std::function<void(Reply)> done);   // as the owner of this token instead of the one from setToken
 void pump();                                           // call from the main thread
 void configure(const std::string& baseUrl);
 void setToken(const std::string& t);

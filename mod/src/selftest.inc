@@ -8,7 +8,15 @@ static int keyState(int vk) { return GetAsyncKeyState(vk); } static HWND win() {
 }
 namespace input { int vkToLinux(int vk); }
 namespace selftest {
-enum { VK_SPACE = 0x20, VK_F9 = 0x78, VK_F10, VK_F11 }; static int keyState(int vk) { return input::keyDown(input::vkToLinux(vk)) ? 0x8000 : 0; } static bool inFront() { return true; } static void toFront() {}
+enum { VK_SPACE = 0x20, VK_F9 = 0x78, VK_F10, VK_F11 };
+#ifdef __ANDROID__                                       // "keys" are files the PC creates in the test folder
+#include <unistd.h>
+static int keyState(int vk) { return !access((plat::gameDir() + "key" + std::to_string(vk)).c_str(), F_OK) ? 0x8000 : 0; }
+static void openPhoneSettings();
+#else
+static int keyState(int vk) { return input::keyDown(input::vkToLinux(vk)) ? 0x8000 : 0; }
+#endif
+ static bool inFront() { return true; } static void toFront() {}
 #endif
 static bool menuTest();
 struct Plan { std::string id; int ver; std::vector<Event> in; };
@@ -63,7 +71,19 @@ static void clockLog() {
     sum += fl(dt); if (plat::ms() - t0 > 3000) { auto o = il2::invoke(fc, nullptr, nullptr); int f = o ? *(int*)(o + 1) : 0; float u = fl(un); if (t0) logf("clock: %.1f s real, %.1f s unscaled, sum of deltas %.2f, %d frames, scale %.2f, my frame work %.2f ms avg", (plat::ms() - t0) / 1000.0, u - u0, sum, f - f0, fl(ts), workMs / std::max(1, f - f0)); f0 = f; u0 = u; sum = 0; workMs = 0; t0 = plat::ms(); } }
 }
 static bool bare() { static bool b = !plat::env("EXO_CBF_BARE").empty(); return b; }
+#ifdef __ANDROID__
+static void openPhoneSettings() {                         // the file key0 exists: open the advanced settings, wherever they are
+  static bool was; bool now = keyState(0); if (now && !was) { auto k = il2::cls(N, "AdvancedSettingsUI"); void* a[] = {il2::typeObject(k)}; auto arr = il2::invoke(il2::method(il2::cls("UnityEngine", "Resources"), "FindObjectsOfTypeAll", 1, "Type"), nullptr, a); int n = arr ? at<int>(arr, 0x18) : 0; logf("selftest: %d advanced settings screens", n);
+    for (int i = 0; i < n; i++) { void* w = at<void*>(arr, 0x20 + 8 * i); std::string o; for (void* p = ui::transform(ui::go(w)); p; p = ui::parent(p)) { o += ui::name(ui::go(p)) + " < "; ui::active(ui::go(p), true); } logf("selftest: %s", o.c_str()); auto make = [](void* o, Il2CppClass* oc, const char* f, Il2CppClass* c) { int q = il2::off(oc, f); if (o && !at<void*>(o, q)) { auto x = il2::newObject(c); il2::invoke(il2::method(c, ".ctor", 0), x, nullptr); il2::setRef(o, q, x); } return o ? at<void*>(o, q) : nullptr; };
+      void* us = make(il2::invoke(C.dataGet, nullptr, nullptr), il2::cls(N, "DataController"), "<User>k__BackingField", il2::cls(N, "User")); make(us, il2::cls(N, "User"), "notificationSettings", il2::cls(N, "UserNotificationSettings")); il2::missing.clear();
+      bool t; il2::invoke(il2::method(k, "Open", 0), w, nullptr, &t); logf("selftest: opened, threw %d", t); o.clear(); dumpTree(ui::transform(ui::go(w)), 0, o); plat::write(plat::gameDir() + "tree" + std::to_string(i) + ".txt", o); } }
+  was = now;
+}
+#endif
 static void frame() {
+#ifdef __ANDROID__
+  openPhoneSettings();
+#endif
   clockLog(); if (bare()) return;                                    // from the per-frame pump
   if (!on || cur >= plans.size()) return;
   if (plans[0].in.empty() && wait % 30 == 0) toFront();
@@ -117,7 +137,7 @@ static void diag(void* game) {
   static int keys, fg, seen, pol, n; keys += (keyState(VK_SPACE) & 0x8000) != 0; fg += inFront(); seen += inputSeen; pol += at<bool>(at<void*>(game, sim::O.inputState), sim::O.jump);
   if (++n % 120 == 0) { logf("diag: of 120 ticks: space down %d, foreground %d, input polled %d, jump %d, cbf %d, enabled %d, state %d", keys, fg, seen, pol, run.cbf, at<bool>(game, sim::O.inputEnabled), at<int>(game, sim::O.logicState)); keys = fg = seen = pol = 0; }
 }
-static void trace(void* game) { diag(game); if (on && plans[0].in.empty() && !run.ev.empty() && run.ev.back().tick + 1 == run.ticks) logf("input: tick %u +%.2f ms %s (backend sees %d, game %d)", run.ev.back().tick, run.ev.back().frac / 65536.0 * 16.667, run.ev.back().kind ? "down" : "up", input::held(true), run.held); struct { double t; float x, y, vx, vy; int jump, logic; } r{}; r.t = at<double>(game, sim::O.time); r.jump = run.held; if (run.ticks == 1) ctrace.clear();
+static void trace(void* game) { diag(game); if (on && plans[0].in.empty()) for (auto& q : run.ev) if (q.tick + 1 == run.ticks) logf("input: at %.6f s, tick %u +%.2f ms %s (backend sees %d, game %d)", (run.winEnd - (65536 - q.frac) * (plat::freq() / 60) / 65536) / 1e9, q.tick, q.frac / 65536.0 * 16.667, q.kind ? "down" : "up", input::held(true), run.held); struct { double t; float x, y, vx, vy; int jump, logic; } r{}; r.t = at<double>(game, sim::O.time); r.jump = run.held; if (run.ticks == 1) ctrace.clear();
   if (void* c = at<void*>(gs, F.gsChar)) { memcpy(&r.x, (char*)c + sim::O.pos, 8); memcpy(&r.vx, (char*)c + sim::O.velocity, 8); r.logic = at<int>(c, sim::O.chLogic); } ctrace.append((char*)&r, sizeof r);
   if (r.logic == 2 || at<int>(game, sim::O.logicState) >= 2) return; }
 static void dump(const std::string& id) { EventHeader h = {{'C','B','F','E'}, EVENT_VERSION, run.ticks, (uint32_t)run.ev.size()}; std::string e((char*)&h, sizeof h); e.append((char*)run.ev.data(), run.ev.size() * sizeof(Event)); plat::write(plat::gameDir() + id + ".cevents", e); plat::write(plat::gameDir() + id + ".ctrace", ctrace); }
@@ -129,9 +149,18 @@ static bool hFoc(void* u, MI m) { if (menuTest()) return oFoc(u, m); return pane
 static MI desk; static void (*oPI)(void*, MI); static void hPI(void* gi, MI m) { if (plans[0].in.empty() && !panelOpen()) ((void (*)(void*, MI))desk->methodPointer)(gi, desk); else oPI(gi, m); }
 static bool (*oClub)(void*, void*, MI); static bool hClub(void*, void*, MI) { return false; }
 static bool (*oStartCo)(void*, MI); static bool hStartCo(void* co, MI) { hStartGame(at<void*>(co, il2::off((Il2CppClass*)((Object*)co)->klass, "<>4__this")), nullptr); return false; }
+static bool hookStart() { return hook(il2::method(il2::cls(N, "StartController/<_StartGame>d__16"), "MoveNext", 0), (void*)hStartCo, (void**)&oStartCo, "StartGame"); }
+static void dumpMethods(const std::string& file) {       // name and address of every game method, to read the code of a new build
+  auto S = [](const char* n) { return plat::symbol(n); }; size_t n = 0; auto as = ((void** (*)(void*, size_t*))S("il2cpp_domain_get_assemblies"))(((void* (*)())S("il2cpp_domain_get"))(), &n); std::string o; char b[1024]; auto base = (char*)S("il2cpp_init") - strtoull(plat::env("EXO_CBF_INITRVA").c_str(), nullptr, 16);
+  for (size_t i = 0; i < n; i++) { void* im = ((void* (*)(void*))S("il2cpp_assembly_get_image"))(as[i]); std::string in = ((const char* (*)(void*))S("il2cpp_image_get_name"))(im); if (in.find("Assembly-CSharp") && in.find("UnityEngine.Physics2D") && in.find("Unity.InputSystem")) continue; size_t c = ((size_t (*)(void*))S("il2cpp_image_get_class_count"))(im);
+    for (size_t k = 0; k < c; k++) { void* kl = ((void* (*)(void*, size_t))S("il2cpp_image_get_class"))(im, k); void* it = nullptr; std::string cn = ((const char* (*)(void*))S("il2cpp_class_get_name"))(kl);
+      while (auto m = ((MI (*)(void*, void**))S("il2cpp_class_get_methods"))(kl, &it)) if (m->methodPointer) { snprintf(b, sizeof b, "%llx %s::%s/%u\n", (unsigned long long)((char*)m->methodPointer - base), cn.c_str(), ((const char* (*)(MI))S("il2cpp_method_get_name"))(m), ((uint32_t (*)(MI))S("il2cpp_method_get_param_count"))(m)); o += b; }
+      it = nullptr; while (auto f = ((void* (*)(void*, void**))S("il2cpp_class_get_fields"))(kl, &it)) { snprintf(b, sizeof b, "F %s.%s +%x\n", cn.c_str(), ((const char* (*)(void*))S("il2cpp_field_get_name"))(f), (unsigned)((size_t (*)(void*))S("il2cpp_field_get_offset"))(f)); o += b; } } }
+  plat::write(file, o); logf("methods written: %zu bytes", o.size());
+}
 static bool setup() {
   std::string p = plat::env("EXO_CBF_SELFTEST"); if (p.empty()) return true; load(p); sv.port = plat::env("EXO_CBF_PORT"); auto sc = il2::cls(N, "StartController"), as = il2::cls(N, "Assets");
-  loadTut = il2::method(sc, "LoadTutorial", 2); stockGet = il2::method(as, "TryGetStockLevel", 2); assetsGet = il2::method(as, "get_Instance", 0); clStock = il2::off(il2::cls(N, "StartController/<>c__DisplayClass24_0"), "stockLevel");
+  loadTut = il2::method(sc, "LoadTutorial", 2); stockGet = il2::method(as, "TryGetStockLevel", 2); assetsGet = il2::method(as, "get_Instance", 0); clStock = il2::off(il2::cls(N, plat::name() == "Android" ? "StartController/<>c__DisplayClass26_0" : "StartController/<>c__DisplayClass24_0"), "stockLevel");
   return hook(il2::method(il2::cls(N, "LevelLoaderController"), "LoadLevel", 4), (void*)hLoad, (void**)&oLoad, "LoadLevel") && 
 #ifdef _WIN32
     hook(il2::method(sc, "StartGame", 0), (void*)hStartGame, (void**)&oStartGame, "StartGame") &&
@@ -141,7 +170,7 @@ static bool setup() {
    
     hook(il2::method(il2::cls(N, "SteamManager"), "Awake", 0), (void*)hSteam, (void**)&oSteam, "SteamManager.Awake") && hook(il2::method(il2::cls("System.Net", "HttpListenerPrefixCollection"), "Add", 1), (void*)hPrefix, (void**)&oPrefix, "Prefix") &&
     hook(il2::method(il2::cls(N, "RequestController"), "Run", 2, "RequestSpec"), (void*)hReq, (void**)&oReq, "RequestController.Run") &&
-    hook(il2::method(il2::cls(N, "BaseUI"), "IsFocused", 0), (void*)hFoc, (void**)&oFoc, "BaseUI.IsFocused") && (desk = il2::method(il2::cls(N, "GameInput"), "ProcessInputDesktop", 0)) &&
+    hook(il2::method(il2::cls(N, "BaseUI"), "IsFocused", 0), (void*)hFoc, (void**)&oFoc, "BaseUI.IsFocused") && (desk = il2::method(il2::cls(N, "GameInput"), plat::name() == "Android" ? "ProcessInputMobile" : "ProcessInputDesktop", 0)) &&
     hook(il2::method(il2::cls(N, "GameInput"), "ProcessInput", 0), (void*)hPI, (void**)&oPI, "GameInput.ProcessInput") &&
     hook(il2::method(il2::cls(N, "DataController"), "IsUserParticipatingInClubLeague", 1), (void*)hClub, (void**)&oClub, "Club");
 }

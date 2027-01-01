@@ -2,6 +2,8 @@
 #include "plat.h"
 #ifdef _WIN32
 #include <winhttp.h>
+#elif defined(__ANDROID__)
+#include "android.h"
 #else
 #include <dlfcn.h>
 #include <strings.h>
@@ -33,6 +35,43 @@ static Reply run(const Job& j, const std::string& tok) {
   }
   if (q) WinHttpCloseHandle(q); if (c) WinHttpCloseHandle(c); if (s) WinHttpCloseHandle(s);
   return r;
+}
+#elif defined(__ANDROID__)
+#ifdef CBF_SELFTEST                                       // apps may only use https: tests against a server on the PC go past Java
+#include <netdb.h>
+#include <sys/socket.h>
+#include <unistd.h>
+static Reply plain(const Job& j, const std::string& tok) {
+  Reply r; std::string h = base.substr(7), port = "80"; size_t c = h.find(':'); if (c != std::string::npos) { port = h.substr(c + 1); h = h.substr(0, c); } addrinfo hint = {}, *a; hint.ai_socktype = SOCK_STREAM; if (getaddrinfo(h.c_str(), port.c_str(), &hint, &a)) return r;
+  int s = socket(a->ai_family, SOCK_STREAM, 0); std::string q = j.method + " " + j.path + " HTTP/1.1\r\nHost: " + h + "\r\nConnection: close\r\n" + (tok.empty() ? "" : "Authorization: Bearer " + tok + "\r\n") + (j.method == "POST" ? "Content-Length: " + std::to_string(j.body.size()) + "\r\n" : "") + "\r\n" + j.body, x; char b[65536]; ssize_t n;
+  if (!connect(s, a->ai_addr, a->ai_addrlen)) { for (size_t o = 0; o < q.size() && (n = send(s, &q[o], q.size() - o, MSG_NOSIGNAL)) > 0; o += n) {} while ((n = recv(s, b, sizeof b, 0)) > 0) x.append(b, n); } close(s); freeaddrinfo(a); size_t e = x.find("\r\n\r\n"); if (e != std::string::npos) { r.status = atoi(x.c_str() + 9); r.body = x.substr(e + 4); } return r;
+}
+#endif
+// Java's own HttpURLConnection: it uses the phone's certificates and proxy settings.
+static Reply run(const Job& j, const std::string& tok) {
+#ifdef CBF_SELFTEST
+  if (!base.compare(0, 7, "http://")) return plain(j, tok);
+#endif
+  Reply r; JNIEnv* e = android::env(); if (!e || e->PushLocalFrame(64)) return r; auto ok = [&] { return !e->ExceptionCheck(); };
+  auto method = [&](jobject o, const char* n, const char* s) { return e->GetMethodID(e->GetObjectClass(o), n, s); }; auto str = [&](const std::string& s) { return e->NewStringUTF(s.c_str()); };
+  [&] {
+    auto U = e->FindClass("java/net/URL"); auto u = e->NewObject(U, e->GetMethodID(U, "<init>", "(Ljava/lang/String;)V"), str(base + j.path)); if (!ok()) return;
+    auto c = e->CallObjectMethod(u, e->GetMethodID(U, "openConnection", "()Ljava/net/URLConnection;")); if (!ok()) return;
+    auto H = e->FindClass("java/net/HttpURLConnection"); auto m = [&](const char* n, const char* s) { return e->GetMethodID(H, n, s); };
+    auto prop = [&](const char* k, const std::string& v) { e->CallVoidMethod(c, m("setRequestProperty", "(Ljava/lang/String;Ljava/lang/String;)V"), str(k), str(v)); };
+    e->CallVoidMethod(c, m("setConnectTimeout", "(I)V"), 10000); e->CallVoidMethod(c, m("setReadTimeout", "(I)V"), 60000); e->CallVoidMethod(c, m("setUseCaches", "(Z)V"), (jboolean)false); e->CallVoidMethod(c, m("setRequestMethod", "(Ljava/lang/String;)V"), str(j.method)); if (!ok()) return;
+    prop("User-Agent", "ExoCBF/1"); prop("Accept-Encoding", "identity"); prop("Content-Type", "application/octet-stream"); if (!tok.empty()) prop("Authorization", "Bearer " + tok); if (!ok()) return;
+    if (j.method == "POST") {
+      e->CallVoidMethod(c, m("setDoOutput", "(Z)V"), (jboolean)true); e->CallVoidMethod(c, m("setFixedLengthStreamingMode", "(I)V"), (jint)j.body.size()); auto o = e->CallObjectMethod(c, m("getOutputStream", "()Ljava/io/OutputStream;")); if (!ok()) return;
+      auto a = e->NewByteArray((jsize)j.body.size()); if (!a) return; e->SetByteArrayRegion(a, 0, (jsize)j.body.size(), (const jbyte*)j.body.data()); e->CallVoidMethod(o, method(o, "write", "([B)V"), a); if (!ok()) return; e->CallVoidMethod(o, method(o, "close", "()V")); if (!ok()) return; }
+    int code = e->CallIntMethod(c, m("getResponseCode", "()I")); if (!ok()) return;
+    auto in = e->CallObjectMethod(c, code >= 400 ? m("getErrorStream", "()Ljava/io/InputStream;") : m("getInputStream", "()Ljava/io/InputStream;")); if (!ok()) return;
+    if (in) { auto rd = method(in, "read", "([B)I"); auto a = e->NewByteArray(65536); while (r.body.size() < 64u << 20) { int n = e->CallIntMethod(in, rd, a); if (!ok()) return; if (n <= 0) break; size_t at = r.body.size(); r.body.resize(at + n); e->GetByteArrayRegion(a, 0, n, (jbyte*)&r.body[at]); } e->CallVoidMethod(in, method(in, "close", "()V")); }
+    if (ok()) r.status = code;
+  }();
+  if (auto x = e->ExceptionOccurred()) { e->ExceptionClear(); auto t = (jstring)e->CallObjectMethod(x, method(x, "toString", "()Ljava/lang/String;")); const char* s = t && ok() ? e->GetStringUTFChars(t, nullptr) : nullptr;
+    logf("network error: %s for %s", s ? s : "?", j.path.substr(0, j.path.find('?')).c_str()); if (s) e->ReleaseStringUTFChars(t, s); e->ExceptionClear(); r = Reply(); }
+  e->PopLocalFrame(nullptr); return r;
 }
 #else
 // libcurl is part of macOS and of every desktop Linux (and the Steam runtime). It is loaded when needed, so the mod has no dependency on one version of it.

@@ -1,7 +1,12 @@
 #include "sim.h"
+#ifdef __aarch64__
+#include "arm64.h"
+#else
 #include "../third_party/minhook/src/hde/hde64.h"
+#endif
 #include <cmath>
 #include <cstring>
+#include "shapes.h"
 
 namespace sim {
 Off O;
@@ -32,6 +37,32 @@ static void setPart(uint32_t k) {
   live->swim2[0] = live->swimTurn; live->swim2[1] = live->swimAccel; live->fan2[0] = live->fan2[1] = live->fan;
 }
 
+#ifdef __aarch64__
+// ARM loads a constant with one instruction of its own. That instruction is replaced with a load of our copy.
+enum Kind { LITERAL, IMMEDIATE, PAIR };                // ldr s, [address] | fmov s, #value | dup v.2s, w (the same value twice)
+static std::vector<uint32_t*> findConst(const MethodInfo* m, Kind kind, float value) {
+  std::vector<uint32_t*> out; auto p = (uint32_t*)m->methodPointer, end = (uint32_t*)il2::codeEnd(clsCharacter, m); uint64_t page[32] = {}; uint32_t whole[32] = {}, want; memcpy(&want, &value, 4);
+  for (; p < end; p++) { uint32_t i = *p, d = i & 31, n = i >> 5 & 31;
+    if (arm64::isAdrp(i)) page[d] = arm64::target(p);
+    else if ((i & 0xFFE00000) == 0x52800000) whole[d] = i >> 5 & 0xFFFF;                                        // mov w, #low
+    else if ((i & 0xFFE00000) == 0x72A00000) whole[d] = (whole[d] & 0xFFFF) | (i >> 5 & 0xFFFF) << 16;          // movk w, #high
+    else if (kind == LITERAL && (i & 0xFFC00000) == 0xBD400000 && page[n] && *(uint32_t*)(page[n] + (i >> 10 & 0xFFF) * 4) == want) out.push_back(p);
+    else if (kind == IMMEDIATE && (i & 0xFFE01FE0) == 0x1E201000) { uint32_t b = i >> 13 & 0xFF, f = (b >> 7) << 31 | ((b >> 6 & 1) ? 0x1Fu : 0x20u) << 25 | (b & 63) << 19; if (f == want) out.push_back(p); }
+    else if (kind == PAIR && (i & 0xFFFFFC00) == 0x0E040C00 && whole[n] == want) out.push_back(p);
+    if ((i & 0xFFC00000) == 0xBD400000 || (i & 0xFFC00000) == 0xF9400000) { if ((i & 0xFFC00000) == 0xF9400000) page[d] = 0; } }
+  return out;
+}
+static bool patchConstants() {
+  auto step = il2::method(clsCharacter, "Step", 1), inp = il2::method(clsCharacter, "UpdateInput", 1), fan = il2::method(clsCharacter, "UseFan", 0);
+  if (!step || !inp || !fan) return false;
+  live = (Consts*)(((uintptr_t)plat::nearAlloc(step->methodPointer, sizeof(Consts) + 16) + 15) & ~15ull); if ((uintptr_t)live < 4096) { logf("no memory near the game code"); return false; }
+  *live = ORIG; auto a = findConst(step, LITERAL, ORIG.air), b = findConst(inp, LITERAL, ORIG.swimTurn), c = findConst(inp, IMMEDIATE, ORIG.swimAccel), d = findConst(inp, LITERAL, ORIG.swimDrag), e = findConst(fan, PAIR, ORIG.fan);
+  logf("per-tick constants found: air %zu, swim turn %zu, swim accel %zu, swim drag %zu, fan %zu", a.size(), b.size(), c.size(), d.size(), e.size());
+  if (a.size() != 2 || b.size() != 1 || c.size() != 1 || d.size() != 1 || e.size() != 1) return false;       // physics code changed: refuse to run
+  bool ok = plat::loadFrom(a[0], &live->air, 4) && plat::loadFrom(a[1], &live->air, 4) && plat::loadFrom(b[0], &live->swimTurn, 4) && plat::loadFrom(c[0], &live->swimAccel, 4) && plat::loadFrom(d[0], &live->swimDrag, 4) && plat::loadFrom(e[0], live->fan2, 8);
+  if (!ok) logf("constants: %s", plat::hookError()); return ok;
+}
+#else
 struct Site { int32_t* disp; uint8_t* next; void* to; };
 // Finds instructions that read exactly this constant: one float (movss, mulss) or four floats (mulps).
 static int findConst(void* fn, const void* value, size_t size, void* to, std::vector<Site>& out) {
@@ -60,6 +91,7 @@ static bool patchConstants() {
   for (auto& x : s) { int32_t rel = (int32_t)((uint8_t*)x.to - x.next); if (!plat::patch(x.disp, &rel, 4)) { logf("the system does not allow changing the game code"); return false; } }
   return true;
 }
+#endif
 
 // ---- true finish time --------------------------------------------------------------------------------------------
 // The game notices the flag only at the end of a step and then adds a rough correction that depends on the length of the step. After the
@@ -88,8 +120,12 @@ bool init() {
   double base[5] = {0.99, 0.9, 0.5, 0.95, 0.6};
   for (int w = 0; w < 5; w++) { double c = base[w]; for (int b = 15; b >= 0; b--) { c = sqrt(c); roots[w][b] = c; } }
   clsFlag = il2::cls("NyanStudio", "EndFlagEntity"); oRot = il2::off(ent, "rotation"); oMainCollider = il2::off(clsCharacter, "mainCollider");
+#ifdef __ANDROID__
+  if (!clsFlag) return false;
+#else
   auto icall = (void* (*)(const char*))plat::symbol("il2cpp_resolve_icall"); if (icall) { *(void**)&distanceFrom = icall("UnityEngine.Physics2D::DistanceFrom_Internal_Injected"); *(void**)&bodyOf = icall("UnityEngine.Collider2D::get_attachedRigidbody_Injected"); }
   if (!clsFlag || !distanceFrom || !bodyOf) { logf("Unity's distance test is missing"); return false; }
+#endif
   if (!il2::missing.empty()) return false;
   return patchConstants();
 }
@@ -106,11 +142,20 @@ static void snap(void* game, double t) {
 static double trueFinish(double fallback) {
   void *a = finChar ? at<void*>(at<void*>(finChar, oMainCollider), 0x10) : nullptr, *b = finCollider ? at<void*>(finCollider, 0x10) : nullptr;   // UnityEngine.Object.m_CachedPtr
   if (!a || !b || snapN < 2) return fallback;
-  bool fixed = !bodyOf(b);                                                   // no body of its own: it can not move, and its shape is stored in world coordinates
+#ifdef __ANDROID__
+  bool fixed = shapes::fixed(b); auto touch = [&](const float* pc, float rc, const float* pf, float rf) { return shapes::touch(a, pc, rc, b, pf, rf) == 1; };
+#else
+  bool fixed = !bodyOf(b); auto touch = [&](const float* pc, float rc, const float* pf, float rf) { Dist d = {}; distanceFrom(a, pc, rc, b, pf, rf, &d); bool t = d.valid && d.distance <= 0;
+#if defined(CBF_SELFTEST) && !defined(_WIN32)             // the Android version's own test must agree with Unity's (on Windows the shapes are stored differently)
+    static int n, bad; int o = shapes::touch(a, pc, rc, b, pf, rf); n++; if (o != t) { bad++; logf("shapes: differ %d %d, distance %.9g, %d of %d", o, t, d.distance, bad, n); } if (shapes::fixed(b) != !bodyOf(b)) logf("shapes: fixed differs"); if (n % 200 == 0) logf("shapes: %d tests, %d differ", n, bad);
+#endif
+    return t; };
+#endif
+  // fixed: no body of its own: it can not move, and its shape is stored in world coordinates
   auto flagAt = [&](const Snap& s, Pose& p) { if (fixed) { p = {}; return true; } for (int i = 0; i < s.flags; i++) if (s.f[i].e == finFlag) { p = s.f[i].p; return true; } return false; };
   auto touches = [&](const Snap& s, const Snap& e, double k) {
     Pose p, q; if (!flagAt(s, p) || !flagAt(e, q)) return false; auto mix = [&](float u, float v) { return (float)(u + (v - u) * k); };
-    float pc[2] = {mix(s.c.x, e.c.x), mix(s.c.y, e.c.y)}, pf[2] = {mix(p.x, q.x), mix(p.y, q.y)}; Dist d = {}; distanceFrom(a, pc, e.c.r, b, pf, q.r, &d); return d.valid && d.distance <= 0; };
+    float pc[2] = {mix(s.c.x, e.c.x), mix(s.c.y, e.c.y)}, pf[2] = {mix(p.x, q.x), mix(p.y, q.y)}; return touch(pc, e.c.r, pf, q.r); };
   int last = snapN - 1, first = std::max(0, snapN - 63), i = last; auto S = [&](int k) -> const Snap& { return snaps[k & 63]; };
   if (!touches(S(i), S(i), 0)) i--;                                          // it can be past the flag again at the end of the step
   while (i > first && touches(S(i), S(i), 0)) i--;                           // i: last known moment before the touch

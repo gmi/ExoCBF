@@ -19,19 +19,20 @@ about 2.1 ms apart.
 - Hooks, water and fans work too, because the game's own physics code runs in smaller parts.
 - CBF runs have their own leaderboard. The mod never sends them to the official servers.
 - A server plays each run again in a real copy of the game before you get a rank.
-- You switch it on and off in the game with **F8**.
+- You switch it on and off in the game: with **F8**, or in the settings on a phone.
 
 [Install](#install) · [Use it](#use-it) · [How it works](#how-it-works) · [Host a server](#host-your-own-server) · [FAQ](#faq) · [Build](#build-it-yourself)
 
 ## Install
 
-Download the zip for your system, unpack it, close Exoracer and run the installer inside. The leaderboard server is set up already.
+Windows, Linux and Mac: download the zip for your system, unpack it, close Exoracer and run the installer inside. The leaderboard server is set up already.
 
 | System | Download | Run |
 |---|---|---|
 | **Windows** | [ExoCBF-windows.zip](https://github.com/gmi/ExoCBF/releases/latest/download/ExoCBF-windows.zip) | Double-click `install-windows.bat` |
 | **Linux** (also Proton) | [ExoCBF-linux.zip](https://github.com/gmi/ExoCBF/releases/latest/download/ExoCBF-linux.zip) | `./install-linux.sh` |
 | **Mac** (untested) | [ExoCBF-mac.zip](https://github.com/gmi/ExoCBF/releases/latest/download/ExoCBF-mac.zip) | `bash install-mac.sh` |
+| **Android** (beta) | [ExoCBF-android.apk](https://github.com/gmi/ExoCBF/releases/latest/download/ExoCBF-android.apk) | Open it on your phone, see [below](#android) |
 
 The [install guide](https://gmi.github.io/ExoCBF/install/) shows each step and what to do when something goes wrong.
 
@@ -41,6 +42,28 @@ Then start Exoracer from Steam as usual. To remove the mod, run the same install
 > **Nobody has started the Mac version on a real Mac yet.** Its parts fit the game's Mac files, and that is all I could
 > check without one. Macs with an Apple chip need Apple's Rosetta, which the installer offers. If it does not work, uninstalling
 > puts the original game back.
+
+### Android
+
+You need Android 9 or newer, a 64-bit phone, and Exoracer 2.9.8 from Google Play. Android does not let other apps change an
+installed game. So the ExoCBF app makes a copy of your Exoracer with the mod in it, and you install that copy in place of the normal game.
+
+1. **Link your account to an email address** in the game's settings. The copy has a different signature, so the login with
+   Google Play may not work in it. A guest account that is not linked is lost when you uninstall the game.
+2. Download `ExoCBF-android.apk` on your phone and open it. Android asks you to allow installs from your browser.
+3. Follow the three steps in the app: make the copy, uninstall the normal game, install the copy. Google Play Protect may say
+   it has not seen this app before, because the copy was made on your phone. You can let it scan the copy, or choose
+   **More details > Install without scanning**.
+4. Start Exoracer and log in.
+
+Google Play can not update the copy. After a game update, uninstall Exoracer, install it from Google Play again and run the
+ExoCBF app once more. To remove the mod, uninstall Exoracer and install it from Google Play.
+
+> [!WARNING]
+> **Android is a beta.** I tested it on a virtual phone, and nobody has tried it on a real one yet. The game's servers let the
+> copy play as a guest. Nobody has tried a login with an existing account.
+
+<img src="docs/screenshots/android-first-launch.png" width="270" alt="The main menu on a phone with the message: Click between frames (CBF) is ON. To turn it on or off, use the switch in Settings, Advanced settings">
 
 <details>
 <summary><b>Linux: what is "precise input"?</b></summary>
@@ -66,7 +89,7 @@ You see this message the first time you reach the main menu.
 <td width="50%"><img src="docs/screenshots/leaderboard-cbf.png" alt="Leaderboard window with the tabs Season, Global, CBF and History. CBF is open"></td>
 </tr>
 <tr>
-<td><b>Turn it on or off</b> with F8 or in Settings &gt; Game. It takes effect at your next attempt.</td>
+<td><b>Turn it on or off</b> with F8 or in Settings &gt; Game. On a phone: Settings &gt; Advanced settings. It takes effect at your next attempt.</td>
 <td><b>Compare times</b> in the new CBF tab. Season and Global stay the normal boards. <i>(Sample players)</i></td>
 </tr>
 <tr>
@@ -104,14 +127,16 @@ at your time, to within 1 ms. If that fails it tries up to three times before it
 
 | | Result |
 |---|---|
-| Linux version of the game | 15 levels with 1.4.2 and 27 with 1.4.0. The server accepted all of them, with no difference between play and replay |
-| Windows version, under Wine on Linux | 12 levels with 1.4.2, all accepted. Not tried on a real Windows PC yet |
+| Linux version of the game | 16 levels with 1.5.0, 15 with 1.4.2 and 27 with 1.4.0. The server accepted all of them, with no difference between play and replay |
+| Windows version, under Wine on Linux | 12 levels with 1.5.0, all accepted. Not tried on a real Windows PC yet |
+| Android version, on a virtual phone | 15 levels with 1.5.0, all accepted. In 84 replays the player was in the same place as on Windows in all 51,829 steps. Not tried on a real phone yet |
+| Timing of touches, Android | 28 touches, each counted in the right one of the 480 slots per second |
 | Timing of real key presses, Linux | captured within 0.1 ms, 12 presses, before rounding to 480 per second |
 | Finish time | within 1 ms of the game's own flag check at 1 ms steps, on all 42 test replays |
 | Forged, edited and broken uploads | every one refused, honest ones still accepted |
 | Mac version | not started on a Mac yet |
 
-All of this was on Steam build 27271426 (game version 2.9.8), without a Steam login.
+All of this was on game version 2.9.8 (Steam build 27271426), without a login.
 
 ## Host your own server
 
@@ -138,7 +163,7 @@ rsync -a --info=progress2 ~/.local/share/Steam/steamapps/common/Exoracer dist/Ex
 tar xzf ExoCBF-server.tar.gz && sudo ./ExoCBF-server/install-vps.sh --game ~/Exoracer --domain cbf.example.com
 ```
 
-**4. Send your players the zip for their system from `dist/`.**
+**4. Send your players the file for their system from `dist/`.** The Android app is only built if you set a signing key, see `android/build.sh`.
 
 The server needs almost no memory while idle. A replay uses about 0.6 GB and the game stops again after 90 seconds without work.
 
@@ -161,7 +186,7 @@ The server needs almost no memory while idle. A replay uses about 0.6 GB and the
 <summary><b>After a game update</b></summary>
 <br>
 
-1. Add a line to `server/builds.txt` with the SHA-256 of the new `GameAssembly` file for Windows, Linux and Mac. This is what lets all players share one leaderboard.
+1. Add a line to `server/builds.txt` with the SHA-256 of the new `GameAssembly` file for Windows, Linux and Mac, and of `libil2cpp.so` for Android. This is what lets all players share one leaderboard.
 2. Run `package.sh` again, copy the new game folder and server archive to the VPS, and run the installer again. Runs are kept.
 3. If the update changed the physics code, the mod switches itself off and says so in `cbf.log`. It then needs a new version.
 
@@ -181,7 +206,7 @@ CBF counts the exact moment you touch the flag. The normal game shows about 14 t
 
 <details>
 <summary><b>It says I need a newer version</b></summary><br>
-The server only takes runs from versions that time input and the finish in the same way. Download the newest zip and run the installer again. You keep your settings.
+The server only takes runs from versions that time input and the finish in the same way. Download the newest version and run the installer again. You keep your settings.
 </details>
 
 <details>
@@ -196,7 +221,7 @@ Yes, but it keeps the normal timing of 60 times per second.
 
 <details>
 <summary><b>What does the server get from me?</b></summary><br>
-Your display name, country, equipped skins, and the inputs and replay of CBF runs that beat your own best on that level. Slower runs stay on your PC. For community levels also the level file.
+Your display name, country, equipped skins, and the inputs and replay of CBF runs that beat your own best on that level. Slower runs stay on your device. For community levels also the level file.
 </details>
 
 <details>
@@ -211,7 +236,7 @@ Levels that use saved variables can be played with CBF, but not ranked.
 
 <details>
 <summary><b>The mod disappeared or does nothing</b></summary><br>
-After a game update on Linux or Mac, Steam may put the original files back: run the installer again. Otherwise look at <code>cbf.log</code> in the game folder. On a Mac it is in <code>Library/Application Support/ExoCBF</code> in your home folder. Settings are in <code>cbf.ini</code> next to it.
+After a game update on Linux or Mac, Steam may put the original files back: run the installer again. On Android, see <a href="#android">above</a>. Otherwise look at <code>cbf.log</code> in the game folder. On a Mac it is in <code>Library/Application Support/ExoCBF</code> in your home folder. Settings are in <code>cbf.ini</code> next to it.
 </details>
 
 ## Build it yourself
@@ -222,18 +247,20 @@ You only need this to change the mod or to put your own server address in it.
 |---|---|---|
 | `mod/build.sh` | Windows and Proton | clang-cl and lld-link (LLVM), Windows SDK from `xwin splat`. Set `LLVM_BIN` and `XWIN_DIR` |
 | `mod/build-posix.sh` | Linux and Mac | [Zig](https://ziglang.org) 0.17. Set `ZIG` |
-| `package.sh ADDRESS` | all downloads, into `dist/` | both of the above |
+| `mod/build-android.sh`, `android/build.sh` | Android: the mod, and the app that installs it | Android SDK with NDK 27 and build tools 36, JDK 21, a signing key |
+| `package.sh ADDRESS` | all downloads, into `dist/` | all of the above |
 | `npm run build` in `site/` | the website | Node 22 |
 
 ```
 mod/       the mod: physics, input, menus, uploads
 server/    leaderboard and run checker, Python standard library only
 install/   installers for players
-tests/     sends forged runs to a test server
+android/   the app that adds the mod on phones
+tests/     sends forged runs to a test server and tries to overload it
 docs/      player guide and pictures
 site/      the website (React, Tailwind)
 ```
 
 ---
 
-<sub>Unofficial fan project, not connected to the makers of Exoracer. You need your own copy of the game, and the downloads contain no game files. The player artwork on the website comes from Exoracer, used with permission. Uses [MinHook](https://github.com/TsudaKageyu/minhook) by Tsuda Kageyu (BSD licence).</sub>
+<sub>Unofficial fan project, not connected to the makers of Exoracer. You need your own copy of the game, and the downloads contain no game files. The copy made by the Android app skips the game's Google Play licence check. The player artwork on the website comes from Exoracer, used with permission. Uses [MinHook](https://github.com/TsudaKageyu/minhook) by Tsuda Kageyu (BSD licence).</sub>

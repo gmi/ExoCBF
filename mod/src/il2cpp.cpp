@@ -92,6 +92,9 @@ const MethodInfo* methodSig(Il2CppClass* c, const char* name, std::vector<const 
   }
   missing += std::string(c ? il2cpp_class_get_name(c) : "?") + "::" + name + " "; return nullptr;
 }
+void* codeEnd(Il2CppClass* c, const MethodInfo* m) {
+  auto p = (char*)m->methodPointer, e = p + 16384; void* it = nullptr; while (auto k = il2cpp_class_get_methods(c, &it)) if ((char*)k->methodPointer > p && (char*)k->methodPointer < e) e = (char*)k->methodPointer; return e;
+}
 Il2CppClass* paramClass(const MethodInfo* m, int i) { return m ? il2cpp_class_from_type(il2cpp_method_get_param(m, i)) : nullptr; }
 Object* typeObject(Il2CppClass* c) { return il2cpp_type_get_object(il2cpp_class_get_type(c)); }
 const char* className(void* o) { return il2cpp_class_get_name((Il2CppClass*)((Object*)o)->klass); }

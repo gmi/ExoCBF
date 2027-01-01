@@ -17,16 +17,17 @@ const CHECK = [
   ["You get your rank", "A message in the game tells you the result a few seconds later."],
 ];
 const TESTED = [
-  ["Linux version of the game", "15 levels with version 1.4.2 and 27 with 1.4.0. The server accepted all of them. Twelve real key presses arrived within 0.1 ms, before the mod rounds them to 480 per second."],
-  ["Windows version", "12 levels with version 1.4.2, under Wine on Linux. The server accepted all of them. Nobody has tried it on a Windows PC yet."],
+  ["Linux version of the game", "16 levels with version 1.5.0, 15 with 1.4.2 and 27 with 1.4.0. The server accepted all of them. Twelve real key presses arrived within 0.1 ms, before the mod rounds them to 480 per second."],
+  ["Windows version", "12 levels with version 1.5.0, under Wine on Linux. The server accepted all of them. Nobody has tried it on a Windows PC yet."],
+  ["Android version (beta)", "15 levels with version 1.5.0 on a virtual phone. The server accepted all of them. In 84 replays the player was in the same place as on Windows in every step. Nobody has tried it on a real phone yet, or with an existing account."],
   ["Mac version", "Built, but nobody has started it on a Mac. If you try it, please report what happens."],
 ];
 const FAQ = [
-  ["Do I still get medals?", "Not for CBF runs. They give no medals and no achievements. Press F8 before you play for those."],
-  ["Will I get banned from the normal leaderboard?", "The mod blocks CBF runs from going to the official servers, so they can't end up on the normal leaderboard. The makers of Exoracer have not approved this mod, and I can't speak for them."],
+  ["Do I still get medals?", "Not for CBF runs. They give no medals and no achievements. Turn CBF off before you play for those."],
+  ["Will I get banned from the normal leaderboard?", "The mod blocks CBF runs from going to the official servers, so they can't end up on the normal leaderboard. I can't speak for the makers of Exoracer."],
   ["Does it work in races and lobbies?", "Those use normal input, with CBF on or off. You get no advantage over the people you race."],
   ["Can I use a gamepad?", "Yes, with the normal timing of 60 checks per second."],
-  ["Which data does the server get?", "Your display name, country and equipped skins, plus the key times and replay of each CBF run that beats your own best on that level. Slower runs stay on your PC. For community levels it also gets the level file."],
+  ["Which data does the server get?", "Your display name, country and equipped skins, plus the key times and replay of each CBF run that beats your own best on that level. Slower runs stay on your device. For community levels it also gets the level file."],
   ["Can people still cheat?", "The server proves that the key times give that finish time. It can't tell whether a person or a bot pressed the keys. Names are not checked against Steam either."],
   ["My CBF time is lower than normal. Is that right?", "Yes. The normal game shows 14 to 27 ms more for the same run, because it checks the flag 60 times per second and then adds an estimate. CBF works out the moment you touched the flag."],
 ];
@@ -37,12 +38,12 @@ function Downloads() {
     <section id="download" className="bg-ledge-dark py-16 sm:py-20">
       <div className="wrap">
         <h2>Download version {VERSION}</h2>
-        <p className="mt-3 max-w-2xl">Unpack the zip, close Exoracer and run the installer inside. The leaderboard server is set up already.</p>
-        <ul className="mt-8 grid gap-4 md:grid-cols-3">
+        <p className="mt-3 max-w-2xl">On a computer, unpack the zip, close Exoracer and run the installer inside. On a phone, open the file and follow its three steps. The leaderboard server is set up already.</p>
+        <ul className="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
           {Object.entries(SYSTEMS).map(([id, s]) => (
             <li key={id} className="flex flex-col rounded-lg bg-night p-6">
               <h3 className="text-2xl">{s.name}</h3>
-              <p className="mt-1 mb-6 text-mist">{id === "linux" ? "For the Linux version and Proton. " : id === "mac" ? "Untested on a real Mac. " : ""}{s.size}</p>
+              <p className="mt-1 mb-6 text-mist">{id === "linux" ? "For the Linux version and Proton. " : id === "mac" ? "Untested on a real Mac. " : id === "android" ? "Beta, untested on a real phone. " : ""}{s.size}</p>
               <a href={download(id)} className={"btn mt-auto " + (id === mine ? "bg-press text-night hover:bg-white" : "bg-dusk hover:bg-ledge")}>Download</a>
               <a href={`${GUIDE}#${id}`} className="link mt-3 self-center py-2">How to install it</a>
             </li>
@@ -96,7 +97,7 @@ function Home() {
           <div className="wrap">
             <h2 className="max-w-2xl">What you see in the game</h2>
             <div className="mt-10 grid items-start gap-x-8 gap-y-12 md:grid-cols-2">
-              <figure><img src={settings} width="1280" height="720" loading="lazy" className="h-auto w-full rounded-lg" alt="Settings, Game. The first row is a switch called Click between frames (CBF)." /><figcaption className="mt-4"><h3>A switch</h3><p className="mt-1 text-mist">Press F8 or use Settings &gt; Game. It changes at your next attempt.</p></figcaption></figure>
+              <figure><img src={settings} width="1280" height="720" loading="lazy" className="h-auto w-full rounded-lg" alt="Settings, Game. The first row is a switch called Click between frames (CBF)." /><figcaption className="mt-4"><h3>A switch</h3><p className="mt-1 text-mist">Press F8 or use Settings &gt; Game. On a phone it is in Settings &gt; Advanced settings. It changes at your next attempt.</p></figcaption></figure>
               <figure><img src={board} width="1102" height="620" loading="lazy" className="h-auto w-full rounded-lg" alt="The leaderboard window with the tabs Season, Global, CBF and History." /><figcaption className="mt-4"><h3>A CBF tab</h3><p className="mt-1 text-mist">Season and Global stay the normal boards. The other players in this picture are made up.</p></figcaption></figure>
               <figure><img src={verified} width="960" height="540" loading="lazy" className="h-auto w-full rounded-lg" alt="Finish screen with the message: CBF run verified, 11.626s, rank number 1." /><figcaption className="mt-4"><h3>Your rank after a run</h3><p className="mt-1 text-mist">The server answers while you are still on the finish screen.</p></figcaption></figure>
               <figure><img src={rejected} width="960" height="540" loading="lazy" className="h-auto w-full rounded-lg" alt="Finish screen with the message: CBF run rejected, these inputs are a copy of another player's run." /><figcaption className="mt-4"><h3>A reason when it says no</h3><p className="mt-1 text-mist">This run used a copy of another player's key times.</p></figcaption></figure>
@@ -117,7 +118,7 @@ function Home() {
         <section className="wrap py-20">
           <h2>What I tested</h2>
           <dl className="mt-8 divide-y-2 divide-dusk">{TESTED.map(([t, d]) => <div key={t} className="grid gap-x-10 gap-y-1 py-5 md:grid-cols-[1fr_2fr]"><dt className="font-display text-xl font-bold">{t}</dt><dd className="text-mist">{d}</dd></div>)}</dl>
-          <p className="mt-6 max-w-3xl text-mist">All of it on Steam build 27271426 (game version 2.9.8), without a Steam login. If a game update changes the physics code, the mod switches itself off and you play the normal game until I release a new version.</p>
+          <p className="mt-6 max-w-3xl text-mist">All of it on game version 2.9.8 (Steam build 27271426), without a login. If a game update changes the physics code, the mod switches itself off and you play the normal game until I release a new version.</p>
         </section>
 
         <section className="wrap">

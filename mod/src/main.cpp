@@ -19,7 +19,7 @@
 #include <sstream>
 #include <thread>
 
-#define MOD_VERSION "1.4.2"
+#define MOD_VERSION "1.5.0"
 using MI = const MethodInfo*;
 
 // ---- small helpers -------------------------------------------------------------------------------------------
@@ -60,7 +60,7 @@ static struct {
   int gsGame, gsChar, gsLevel, gsLocalRun, gsRunId, gsAutorun, gsAutorunActive, lvId, lvVer, ctxOrigin, ctxParams, ctxSpect, ctxSocket, gpMode;
   int lrId, lrVer, lrLevel, lrTime, lrUpload, lrAutorun, ldSettings, lsControl, cJump, cAlt, cLeft, cRight, aT1, aC1, aT2, aC2, lvDir;
   int dcUser, uName, uCountry, uSkin, uGlider, uHook, uTrail, uTrail2, uIcon;
-  int vsRunData, vsChar, vsGame, rdId, rrCallback7, rrCallback3, rrCallback1, rbTab, rbScope, rbGlobalToggle, rbGlobalDivider, rbFriendsToggle, rbWorld, rbRegion, rbFriends, setModel, menuWide, menuTall;
+  int vsRunData, vsChar, vsGame, rdId, rrCallback7, rrCallback3, rrCallback1, rbTab, rbScope, rbGlobalToggle, rbGlobalDivider, rbFriendsToggle, rbWorld, rbRegion, rbFriends, setModel, menuWide, menuTall, phoneModel;
 } F;
 static struct { Il2CppClass *context, *localData, *cl7, *cl3, *cl1; MI getReplayPath, persistent, toastGet, toastShow, dataGet, cb7, cb3, cb1, timeScale, setFps, isOnline, updateBoard, startValidator, loadLocal, levelPath, alertGet, alertOk, alertOpen, screensGet, screenNow, uiFocused, screenFocused, focused; uint32_t boardPin; } C;
 
@@ -104,6 +104,20 @@ namespace selftest { static void feed(void*, int64_t, int64_t, std::vector<Press
 #else
 #define SELFTEST(x) (void)0
 #endif
+#ifdef __ANDROID__
+// The game's own rule for touches: any finger that did not land on a button holds the jump, and fingers that overlap are one press.
+static void* gameInput; static std::vector<int> fingers, onButtons; struct V3 { float x, y, z; }; static MI screenW, screenH, miOverUi;
+static float screenSize(MI m) { auto o = il2::invoke(m, nullptr, nullptr); return o ? (float)*(int*)(o + 1) : 1; }
+static std::vector<Press> touchPresses(int64_t until) {
+  std::vector<Press> r; auto drop = [](std::vector<int>& v, int id) { v.erase(std::remove(v.begin(), v.end(), id), v.end()); };
+  for (auto& t : input::takeTouches(until)) {
+    bool before = !fingers.empty(); drop(fingers, t.id); drop(onButtons, t.id);
+    if (t.down) { V3 p = {t.x * screenSize(screenW), (1 - t.y) * screenSize(screenH), 0}; bool ui = gameInput && ((bool (*)(void*, V3, MI))miOverUi->methodPointer)(gameInput, p, miOverUi); (ui ? onButtons : fingers).push_back(t.id); }
+    if (before != !fingers.empty()) r.push_back({t.t, !before, false}); }
+  return r;
+}
+static void fingersFollow(bool held) { if (!held) { onButtons.insert(onButtons.end(), fingers.begin(), fingers.end()); fingers.clear(); } else if (fingers.empty()) fingers.swap(onButtons); }   // the game saw it differently, e.g. a finger that slid off a button
+#endif
 static void (*oRestart)(void*, MI);
 static void hRestart(void* g, MI m) {
   gs = g; SELFTEST(onRestart()); oRestart(g, m); run = Run(); run.id = il2::utf8(at<Il2CppString*>(g, F.gsRunId));
@@ -127,12 +141,21 @@ static int64_t windowEnd(int64_t start, int64_t period, int64_t now) {
   if (++run.lagN >= 30) { if (run.minLag > plat::freq() / 700) end += run.minLag - plat::freq() / 2000; run.lagN = 0; run.minLag = INT64_MAX; }
   return end;
 }
+#ifdef __ANDROID__
+#define FOLLOW(x) fingersFollow(x)
+#else
+#define FOLLOW(x) (void)0
+#endif
 static void clientTick(sim::StepFn orig, void* game, float dt, bool partial, MI m) {
   void* in = at<void*>(game, sim::O.inputState); int64_t now = plat::now();
   float ts = 1; if (auto o = il2::invoke(C.timeScale, nullptr, nullptr)) ts = std::max(0.05f, *(float*)(o + 1));
   auto period = (int64_t)(dt * plat::freq() / ts); if (!run.winEnd) run.winEnd = now - period;
   int64_t start = run.winEnd, end = windowEnd(start, period, now); run.winEnd = end;
-  auto presses = input::take(end);
+#ifdef __ANDROID__
+  auto presses = touchPresses(end); int64_t lastEvent = input::lastTouchTime();
+#else
+  auto presses = input::take(end); int64_t lastEvent = input::lastEvent();
+#endif
 #ifdef CBF_SELFTEST
   selftest::feed(in, start, end, presses);
 #endif
@@ -145,12 +168,12 @@ static void clientTick(sim::StepFn orig, void* game, float dt, bool partial, MI 
   };
   bool ok = inputSeen && at<bool>(game, sim::O.inputEnabled);
   if (!ok) put(0, false);                                                  // menu open or input disabled by the level
-  else if (!run.wasOk) put(0, polled);
+  else if (!run.wasOk) { put(0, polled); FOLLOW(polled); }
   else {
     for (char d : late) put(0, d);
     // A change the capture did not see comes from a device it does not know (gamepad): follow the game's own input at once. Shortly after
     // a captured change the two may differ for a moment, so wait a few ticks then.
-    if (polled != cur && presses.empty() && (run.mismatch >= 3 || now - input::lastEvent() > plat::freq() / 5)) { put(0, polled); run.mismatch = 0; }
+    if (polled != cur && presses.empty() && (run.mismatch >= 3 || now - lastEvent > plat::freq() / 5)) { put(0, polled); run.mismatch = 0; FOLLOW(polled); }
     for (auto& p : presses) if (!(p.down && p.mouse && overUi)) put(end > start && p.qpc > start ? (uint32_t)std::min<int64_t>(65535, (p.qpc - start) * 65536 / (end - start)) : 0, p.down);
     run.mismatch = cur != polled ? run.mismatch + 1 : 0;
   }
@@ -164,10 +187,14 @@ static void clientTick(sim::StepFn orig, void* game, float dt, bool partial, MI 
 static void (*oGsStep)(void*, float, MI);
 static void hGsStep(void* g, float dt, MI m) { sim::recover(); Flag f(inGsStep); inputSeen = false; gs = g; oGsStep(g, dt, m); }
 static void (*oInput)(void*, MI);
+#ifdef __ANDROID__
+static void hInput(void* s, MI m) { inputSeen = true; gameInput = s; oInput(s, m); }
+#else
 static void hInput(void* s, MI m) { inputSeen = true; overUi = false; oInput(s, m); }
 struct V3 { float x, y, z; };
 static bool (*oOverUi)(void*, V3, MI);
 static bool hOverUi(void* s, V3 p, MI m) { return overUi = oOverUi(s, p, m); }
+#endif
 static void (*oScripts)(void*, float, MI);
 static void hScripts(void* g, float dt, MI m) { sim::scriptsDt(g, dt); oScripts(g, dt, m); }
 static void (*oActivations)(void*, float, MI);
@@ -368,7 +395,24 @@ static void hGameUi(void* w, MI m) {
   }
   ui::quiet(t, switchShown = cfg.enabled);
 }
+#ifdef __ANDROID__                                       // phones have their own settings screen; tablets use the one above
+static uint32_t phonePin; static bool phoneShown;
+static void (*oPhoneUi)(void*, MI);
+static void hPhoneUi(void* w, MI m) {
+  oPhoneUi(w, m); void* t = il2::target(phonePin);
+  if (!ui::alive(t)) {
+    il2::unpin(phonePin); phonePin = 0; void* model = at<void*>(w, F.phoneModel); void* tr = ui::transform(ui::go(model));       // up to the part that holds only this switch
+    for (void* p; (p = ui::parent(tr)) && ui::all(ui::go(p), ui::cToggle).size() == 1;) tr = p;
+    void* row = ui::go(tr); void* c = ui::copy(row, "ClickBetweenFrames"); if (!c) return; t = ui::counterpart(row, model, c, ui::cToggle); if (!t) return ui::active(c, false);
+    ui::mute(t); ui::label(c, "Click between frames (CBF)"); ui::index(ui::transform(c), 1); ui::active(c, true); phonePin = il2::pin(t);
+  }
+  ui::quiet(t, phoneShown = cfg.enabled);
+}
+#endif
 static void pollSwitch() {
+#ifdef __ANDROID__
+  if (void* t = il2::target(phonePin); ui::alive(t)) { bool on = ui::isOn(t); if (on != phoneShown) { phoneShown = on; setEnabled(on); } else if (cfg.enabled != phoneShown) ui::quiet(t, phoneShown = cfg.enabled); }
+#endif
   void* t = il2::target(switchPin); if (!ui::alive(t)) return; bool on = ui::isOn(t);
   if (on != switchShown) { switchShown = on; setEnabled(on); } else if (cfg.enabled != switchShown) ui::quiet(t, switchShown = cfg.enabled);   // F8 was used
 }
@@ -379,7 +423,12 @@ static bool showIntro() {                                  // the game's own mes
   auto list = il2::newObject(lc); il2::invoke(il2::method(lc, ".ctor", 0), list, nullptr); void* add[] = {ok}; il2::invoke(il2::method(lc, "Add", 1), list, add);
   std::string key = "F" + std::to_string(cfg.hotkey);
   // the headline text is white, the detail text a dim purple: the instructions belong in the first one
-  void* a[] = {il2::str(std::string("Click between frames (CBF) is ") + (cfg.enabled ? "ON" : "OFF") + "\n\n<size=80%>To turn it on or off, press <b>" + key + "</b>\nor use the switch in <b>Settings > Game</b></size>"),
+#ifdef __ANDROID__
+  std::string how = "To turn it on or off, use the switch\nin <b>Settings > Advanced settings</b>";
+#else
+  std::string how = "To turn it on or off, press <b>" + key + "</b>\nor use the switch in <b>Settings > Game</b>";
+#endif
+  void* a[] = {il2::str(std::string("Click between frames (CBF) is ") + (cfg.enabled ? "ON" : "OFF") + "\n\n<size=80%>" + how + "</size>"),
     il2::str("CBF runs have their own leaderboard and give no medals."), list};
   bool threw = false; il2::invoke(C.alertOpen, alert, a, &threw); return !threw;
 }
@@ -512,7 +561,11 @@ static bool setup() {
        off(lc, "jumpLeftAction"), off(lc, "jumpRightAction"), off(ai, "primaryType"), off(ai, "primaryCode"), off(ai, "secondaryType"), off(ai, "secondaryCode"), off(lv, "allowDirectionChange"),
        off(dc, "<User>k__BackingField"), off(us, "displayName"), off(us, "country"), off(us, "skin"), off(us, "gliderSkin"), off(us, "hookSkin"), off(us, "trail"), off(us, "secondaryTrail"), off(us, "playerIcon"),
        off(vs, "<RunData>k__BackingField"), off(vs, "<Character>k__BackingField"), off(vs, "game"), off(rd, "id"), off(C.cl7, "callback"), off(C.cl3, "callback"), off(C.cl1, "callback"), off(rb, "currentTab"), off(rb, "scope"),
-       off(rb, "globalToggle"), off(rb, "globalDivider"), off(rb, "globalFriendsToggle"), off(rb, "globalRuns"), off(rb, "globalRegionRuns"), off(rb, "globalFriendsRuns"), off(sl, "gameShowSpeedMeterToggle"), off(ms, "menuLandscapeUI"), off(ms, "menuUI")};
+       off(rb, "globalToggle"), off(rb, "globalDivider"), off(rb, "globalFriendsToggle"), off(rb, "globalRuns"), off(rb, "globalRegionRuns"), off(rb, "globalFriendsRuns"), off(sl, "gameShowSpeedMeterToggle"), off(ms, "menuLandscapeUI"), off(ms, "menuUI"),
+#ifdef __ANDROID__
+       off(il2::cls(N, "AdvancedSettingsUI"), "showSpeedMeterToggle")
+#endif
+  };
 
   auto mm = [](Il2CppClass* c, const char* n, int a) { return il2::method(c, n, a); };
   C.getReplayPath = mm(lr, "GetReplayPath", 0); C.persistent = mm(lv, "HasPersistentVariables", 0); C.toastGet = mm(tc, "get_Instance", 0); C.toastShow = il2::method(tc, "Show", 1, "String");
@@ -524,12 +577,21 @@ static bool setup() {
     hook(mm(gm, "ProcessScriptActivations", 1), (void*)hActivations, (void**)&oActivations, "ProcessScriptActivations") && hook(mm(es, "Update", 0), (void*)hPump, (void**)&oPump, "EventSystem.Update") &&
     hook(mm(ch, "ReviveAtCheckpoint", 0), (void*)hReviveCp, (void**)&oReviveCp, "ReviveAtCheckpoint") &&
     hook(mm(ch, "CollideWithEndFlag", 1), (void*)hEndFlag, (void**)&oEndFlag, "CollideWithEndFlag") && hook(mm(ch, "FinishLevel", 1), (void*)hFinishLevel, (void**)&oFinishLevel, "FinishLevel");
-  if (sv.on) ok = ok && hook(mm(sc, "StartGame", 0), (void*)hStartGame, (void**)&oStartGame, "StartGame") && hook(mm(st, "Awake", 0), (void*)hSteam, (void**)&oSteam, "SteamManager.Awake") &&
+#if defined(__ANDROID__) && defined(CBF_SELFTEST)          // only to compare the physics of the phone version with the server's
+  if (sv.on) ok = ok && selftest::hookStart() &&
+#else
+  if (sv.on) ok = ok && hook(mm(sc, "StartGame", 0), (void*)hStartGame, (void**)&oStartGame, "StartGame") &&
+#endif
+    hook(mm(st, "Awake", 0), (void*)hSteam, (void**)&oSteam, "SteamManager.Awake") &&
     hook(mm(hp, "Add", 1), (void*)hPrefix, (void**)&oPrefix, "HttpListenerPrefixCollection.Add") && hook(mm(vs, "Open", 5), (void*)hValOpen, (void**)&oValOpen, "Validator.Open") &&
     hook(mm(vs, "Restart", 1), (void*)hValRestart, (void**)&oValRestart, "Validator.Restart") && hook(mm(vs, "ProcessFrame", 1), (void*)hValFrame, (void**)&oValFrame, "Validator.ProcessFrame") &&
     hook(mm(vs, "HasDifferences", 1), (void*)hDiff, (void**)&oDiff, "Validator.HasDifferences") && hook(mm(vc, "SendJson", 3), (void*)hSendJson, (void**)&oSendJson, "Validator.SendJson");
   else ok = ok && hook(mm(gsC, "Restart", 0), (void*)hRestart, (void**)&oRestart, "GameScreen.Restart") && hook(mm(gsC, "Step", 1), (void*)hGsStep, (void**)&oGsStep, "GameScreen.Step") &&
+#ifdef __ANDROID__
+    hook(mm(gi, "ProcessInputMobile", 0), (void*)hInput, (void**)&oInput, "ProcessInputMobile") && (miOverUi = mm(gi, "IsOverUI", 1)) && (screenW = mm(il2::cls("UnityEngine", "Screen"), "get_width", 0)) && (screenH = mm(il2::cls("UnityEngine", "Screen"), "get_height", 0)) &&
+#else
     hook(mm(gi, "ProcessInputDesktop", 0), (void*)hInput, (void**)&oInput, "ProcessInputDesktop") && hook(mm(gi, "IsOverUI", 1), (void*)hOverUi, (void**)&oOverUi, "IsOverUI") &&
+#endif
     hook(mm(ch, "Revive", 0), (void*)hRevive, (void**)&oRevive, "Revive") && hook(mm(gsC, "OnGameEnding", 0), (void*)hEnding, (void**)&oEnding, "OnGameEnding") &&
     hook(mm(gsC, "ContinueFinalizeRun", 6), (void*)hFinalize, (void**)&oFinalize, "ContinueFinalizeRun") && hook(mm(ru, "UploadRun", 4), (void*)hUpload, (void**)&oUpload, "UploadRun") &&
     hook(mm(ru, "UploadTeamSurvivalReplay", 2), (void*)hUploadTeam, (void**)&oUploadTeam, "UploadTeamSurvivalReplay") && hook(mm(rs, "CheckRunRewards", 4), (void*)hRewards, (void**)&oRewards, "CheckRunRewards") &&
@@ -539,6 +601,9 @@ static bool setup() {
     hook(mm(rb, "<LoadGlobalFriendsRuns>b__106_0", 3), (void*)hGotF, (void**)&oGotF, "got friends runs") && hook(mm(rb, "Open", 3), (void*)hOpen1, (void**)&oOpen1, "RunBrowserUI.Open") &&
     hook(mm(rb, "Open", 4), (void*)hOpen2, (void**)&oOpen2, "RunBrowserUI.Open (several)") && hook(mm(sl, "UpdateGameUI", 0), (void*)hGameUi, (void**)&oGameUi, "SettingsLandscapeUI.UpdateGameUI") &&
     hook(mm(rb, "UpdateUI", 0), (void*)hBoardUi, (void**)&oBoardUi, "RunBrowserUI.UpdateUI") && hook(mm(rs, "GetReplayData", 5), (void*)hReplayData, (void**)&oReplayData, "GetReplayData");
+#ifdef __ANDROID__
+  if (!sv.on) ok = ok && hook(mm(il2::cls(N, "AdvancedSettingsUI"), "Open", 0), (void*)hPhoneUi, (void**)&oPhoneUi, "AdvancedSettingsUI.Open");
+#endif
 #ifdef CBF_SELFTEST
   if (!sv.on) ok = ok && selftest::setup();
 #endif
@@ -554,6 +619,9 @@ static bool setup() {
 static int (*oInit)(const char*);
 static int hInit(const char* d) {
   int r = oInit(d); bool ok = false;
+#ifdef CBF_SELFTEST
+  if (auto f = plat::env("EXO_CBF_DUMP"); !f.empty()) selftest::dumpMethods(plat::gameDir() + f);
+#endif
   if (il2::load()) ok = setup(); else logf("il2cpp exports missing: %s", il2::missing.c_str());
   logf(ok ? "ready" : "CBF is DISABLED, the game runs unmodified"); if (!ok) return r;
   std::thread([] { gameHash = plat::sha256(plat::read(plat::assembly())); logf("game build %s", gameHash.substr(0, 12).c_str()); }).detach();
@@ -583,6 +651,18 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD why, LPVOID) {
   begin(); typedef LONG(NTAPI * Reg)(ULONG, void*, void*, void**); void* c;
   if (auto reg = (Reg)GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "LdrRegisterDllNotification")) reg(0, (void*)onDll, nullptr, &c); else logf("LdrRegisterDllNotification missing");
   return TRUE;
+}
+#elif defined(__ANDROID__)
+// The mod takes the place of libmain.so, the small library that Android loads first and that then loads Unity. The game's own one is kept as libexomain.so.
+#include "android.h"
+#include <dlfcn.h>
+void platStart(void* gameAssembly, const std::string& assembly);
+extern "C" JNIEXPORT jint JNI_OnLoad(JavaVM* vm, void* reserved) {
+  android::start(vm); std::string dir = android::libDir(), lib = dir + "libil2cpp.so"; void* ga = dlopen(lib.c_str(), RTLD_NOW); platStart(ga, lib); begin();
+  if (ga) hookInit(dlsym(ga, "il2cpp_init")); else logf("%s", dlerror());
+  std::string unity = dir + "libunity.so"; if (!dlopen(unity.c_str(), RTLD_NOW)) logf("%s", dlerror()); else if (!android::watchTouches(unity)) logf("Unity's touch function was not found");
+  void* own = dlopen((dir + "libexomain.so").c_str(), RTLD_NOW); auto f = own ? (jint (*)(JavaVM*, void*))dlsym(own, "JNI_OnLoad") : nullptr;
+  if (!f) { logf("the game's start library is missing: %s", dlerror()); return JNI_VERSION_1_6; } return f(vm, reserved);
 }
 #else
 #include <dlfcn.h>

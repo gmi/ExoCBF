@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import "./site.css";
 import { Command, download, Footer, guessSystem, Header, REPO, SYSTEMS } from "./shared.jsx";
 import first from "./img/first-launch.webp";
+import firstPhone from "./img/android-first-launch.webp";
 
 const K = ({ children }) => <code className="rounded bg-dusk px-1.5 py-0.5 text-[0.94em] break-words">{children}</code>;
 const GUIDES = {
@@ -39,7 +40,27 @@ const GUIDES = {
     remove: <Command>bash ~/Downloads/ExoCBF-mac/install-mac.sh --uninstall</Command>,
     files: <>The folder <K>Library/Application Support/ExoCBF</K> in your home folder. In Finder, choose Go &gt; Go to Folder and paste <K>~/Library/Application Support/ExoCBF</K>.</>,
   },
+  android: {
+    note: "This is a beta. I tested it on a virtual phone, and nobody has tried it on a real one yet. You need Android 9 or newer, a 64-bit phone and Exoracer 2.9.8 from Google Play.",
+    steps: [
+      ["Link your account to an email address", <>You do this in the settings of the normal game. The copy you make in step 3 has a different signature, so the login with Google Play may not work in it. If you play as a guest and don't link the account, you lose it in step 4.</>],
+      ["Open the file on your phone", <>Download <K>ExoCBF-android.apk</K> on the phone itself and open it. Android asks you to allow installs from your browser.</>],
+      ["Make the copy", <>Open the ExoCBF app and tap <b>Make the copy</b>. It reads the Exoracer on your phone and puts the mod in a copy of it. The normal game stays as it is for now.</>],
+      ["Uninstall the normal game", <>Android does not let the copy replace the Google Play version, so the app asks you to uninstall it.</>],
+      ["Install the copy", <><p>Allow ExoCBF to install apps, go back and tap <b>Install Exoracer with ExoCBF</b>.</p><p className="mt-3">Google Play Protect may say that it has not seen this app before, because the copy was made on your phone. You can let it scan the copy, or choose <b>More details</b>, then <b>Install without scanning</b>.</p></>],
+      ["Start Exoracer and log in", <>Use the email address from step 1.</>],
+    ],
+    remove: <p>Uninstall Exoracer and install it from Google Play again. Then you can uninstall the ExoCBF app too.</p>,
+  },
 };
+const HELP_PHONE = [
+  ["The game starts, but I see no CBF message", <>The message appears once, the first time you reach the main menu. Look in Settings &gt; Advanced settings for the switch.</>],
+  ["There is a game update", <>Google Play can't update the copy. Uninstall Exoracer, install it from Google Play, then open the ExoCBF app and make a new copy. If the app says that it does not support this version, you need a new version of the mod.</>],
+  ["There is a new version of the mod", <>Download the new file and open it, then tap <b>Update</b> in the ExoCBF app. You keep your login and your settings.</>],
+  ["Android says the app was not installed", <>The normal Exoracer may still be on the phone for another user or in a work profile. Uninstall it there too.</>],
+  ["The login does not work", <>Log in with an email address. If you only used Google Play before, go back to the normal game, link an email address there and make the copy again.</>],
+  ["Something else is wrong", <><a className="link" href={REPO + "/issues"}>Report the problem on GitHub.</a> Write down your phone model, your Android version and what you saw.</>],
+];
 const HELP = (g) => [
   ["The game starts, but I see no CBF message", <>The message appears once, the first time you reach the main menu. Look in Settings &gt; Game for the switch. If it is missing, run the installer again and check that it names the right game folder.</>],
   ["The mod stopped working after a game update", <>Run the installer again, because Steam can put the original files back. If the update changed the game's physics code, you need a new version of the mod.</>],
@@ -50,7 +71,7 @@ const HELP = (g) => [
 const fromHash = () => { const h = location.hash.slice(1); return SYSTEMS[h] ? h : null; };
 
 function Install() {
-  const [os, setOs] = useState(() => fromHash() || guessSystem() || "windows"), g = GUIDES[os];
+  const [os, setOs] = useState(() => fromHash() || guessSystem() || "windows"), g = GUIDES[os], phone = os === "android";
   useEffect(() => { const f = () => fromHash() && setOs(fromHash()); addEventListener("hashchange", f); return () => removeEventListener("hashchange", f); }, []);
   const pick = (id) => { setOs(id); history.replaceState(null, "", "#" + id); };
   return (
@@ -58,9 +79,9 @@ function Install() {
       <Header />
       <main className="wrap pt-12 sm:pt-16">
         <h1 className="text-[2.6rem] sm:text-6xl">Install ExoCBF</h1>
-        <p className="mt-4 max-w-2xl text-lg text-mist">You need Exoracer from Steam and a few minutes. Pick your system.</p>
-        <div className="mt-8 flex max-w-xl gap-2" role="group" aria-label="Your system">
-          {Object.entries(SYSTEMS).map(([id, s]) => <button key={id} type="button" aria-pressed={os === id} onClick={() => pick(id)} className={"btn flex-1 px-2 " + (os === id ? "bg-ledge" : "bg-dusk text-mist hover:text-white")}>{s.name}</button>)}
+        <p className="mt-4 max-w-2xl text-lg text-mist">You need your own copy of Exoracer and a few minutes. Pick your system.</p>
+        <div className="mt-8 grid max-w-2xl grid-cols-2 gap-2 sm:grid-cols-4" role="group" aria-label="Your system">
+          {Object.entries(SYSTEMS).map(([id, s]) => <button key={id} type="button" aria-pressed={os === id} onClick={() => pick(id)} className={"btn px-2 " + (os === id ? "bg-ledge" : "bg-dusk text-mist hover:text-white")}>{s.name}</button>)}
         </div>
 
         <div className="mt-10 grid gap-x-14 gap-y-10 lg:grid-cols-[1.5fr_1fr]">
@@ -74,16 +95,17 @@ function Install() {
             </ol>
           </div>
           <aside className="lg:pt-1">
-            <img src={first} width="1280" height="720" className="h-auto w-full rounded-lg" alt="The main menu with a message: Click between frames (CBF) is ON. To turn it on or off, press F8 or use the switch in Settings, Game." />
+            {phone ? <img src={firstPhone} width="540" height="1200" className="h-auto w-full max-w-64 rounded-lg" alt="The main menu on a phone with a message: Click between frames (CBF) is ON. To turn it on or off, use the switch in Settings, Advanced settings." />
+              : <img src={first} width="1280" height="720" className="h-auto w-full rounded-lg" alt="The main menu with a message: Click between frames (CBF) is ON. To turn it on or off, press F8 or use the switch in Settings, Game." />}
             <h2 className="mt-5 text-2xl sm:text-2xl">Check that it worked</h2>
             <p className="mt-2 text-mist">You see this message the first time you reach the main menu. Finish a level with CBF on, wait for "CBF run verified", then open the leaderboard and choose the CBF tab.</p>
           </aside>
         </div>
 
         <section className="mt-20"><h2>If something goes wrong</h2>
-          <dl className="mt-6 divide-y-2 divide-dusk">{HELP(g).map(([q, a]) => <div key={q} className="grid gap-x-10 gap-y-1 py-5 md:grid-cols-[1fr_1.7fr]"><dt className="font-display text-lg font-semibold">{q}</dt><dd className="min-w-0 text-mist">{a}</dd></div>)}</dl>
+          <dl className="mt-6 divide-y-2 divide-dusk">{(phone ? HELP_PHONE : HELP(g)).map(([q, a]) => <div key={q} className="grid gap-x-10 gap-y-1 py-5 md:grid-cols-[1fr_1.7fr]"><dt className="font-display text-lg font-semibold">{q}</dt><dd className="min-w-0 text-mist">{a}</dd></div>)}</dl>
         </section>
-        <section className="mt-16 max-w-3xl"><h2>Remove the mod</h2><div className="mt-4 text-mist">{g.remove}</div><p className="mt-3 text-mist">This puts the original game back. If you only want normal input for a while, press F8 in the game.</p></section>
+        <section className="mt-16 max-w-3xl"><h2>Remove the mod</h2><div className="mt-4 text-mist">{g.remove}</div><p className="mt-3 text-mist">This puts the original game back. If you only want normal input for a while, {phone ? "turn off the switch in Settings > Advanced settings" : "press F8 in the game"}.</p></section>
       </main>
       <Footer />
     </>

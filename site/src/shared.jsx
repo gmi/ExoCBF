@@ -1,19 +1,21 @@
 import { useEffect, useState } from "react";
 
 export const REPO = "https://github.com/gmi/ExoCBF";
-export const VERSION = "1.4.2";
+export const VERSION = "1.5.0";
 export const HOME = import.meta.env.BASE_URL;
 export const GUIDE = HOME + "install/";
 export const SYSTEMS = {
   windows: { name: "Windows", file: "ExoCBF-windows.zip", size: "0.2 MB" },
   linux: { name: "Linux", file: "ExoCBF-linux.zip", size: "0.5 MB" },
   mac: { name: "Mac", file: "ExoCBF-mac.zip", size: "0.3 MB" },
+  android: { name: "Android", file: "ExoCBF-android.apk", size: "0.6 MB" },
 };
 export const download = (id) => `${REPO}/releases/latest/download/${SYSTEMS[id].file}`;
 
 export function guessSystem() {
   const ua = navigator.userAgent;
-  if (/iPhone|iPad|Android/.test(ua)) return null;
+  if (/iPhone|iPad/.test(ua)) return null;
+  if (/Android/.test(ua)) return "android";
   return /Mac/.test(ua) ? "mac" : /Linux|X11/.test(ua) ? "linux" : "windows";
 }
 
@@ -48,7 +50,7 @@ export function Footer() {
       </div>
       <div className="bg-ledge-dark">
         <div className="wrap grid gap-8 py-10 sm:grid-cols-[1.6fr_1fr_1fr]">
-          <p className="max-w-md text-[15px]">A fan project with no connection to the makers of Exoracer. You need your own copy of the game from <a className="underline underline-offset-4" href="https://store.steampowered.com/app/2845120/">Steam</a>. The downloads contain no game files. The player artwork on this site comes from Exoracer, used with permission.</p>
+          <p className="max-w-md text-[15px]">A fan project with no connection to the makers of Exoracer. You need your own copy of the game from <a className="underline underline-offset-4" href="https://store.steampowered.com/app/2845120/">Steam</a> or <a className="underline underline-offset-4" href="https://play.google.com/store/apps/details?id=com.nyanstudio.exoracer">Google Play</a>. The downloads contain no game files. The player artwork on this site comes from Exoracer, used with permission.</p>
           <ul className="space-y-1">{Object.entries(SYSTEMS).map(([id, s]) => <li key={id}><a className="inline-block py-1 underline-offset-4 hover:underline" href={download(id)}>Download for {s.name}</a></li>)}</ul>
           <ul className="space-y-1">
             <li><a className="inline-block py-1 underline-offset-4 hover:underline" href={GUIDE}>Install guide</a></li>

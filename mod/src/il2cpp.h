@@ -17,6 +17,7 @@ Il2CppClass* cls(const char* ns, const char* name);                       // nes
 const MethodInfo* method(Il2CppClass* c, const char* name, int argc);     // first match
 const MethodInfo* method(Il2CppClass* c, const char* name, int argc, const char* firstParamType);
 const MethodInfo* methodSig(Il2CppClass* c, const char* name, std::vector<const char*> paramTypes);   // exact parameter list, by type name
+void* codeEnd(Il2CppClass* c, const MethodInfo* m);                         // where the code of this method ends at the latest: at the next method of the class
 Il2CppClass* paramClass(const MethodInfo* m, int index);                   // class of a parameter, e.g. a concrete List<T>
 Object* typeObject(Il2CppClass* c);                                       // System.Type
 const char* className(void* obj);

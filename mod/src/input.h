@@ -5,7 +5,13 @@
 #include <vector>
 struct Binding { int type, code; };                    // game's ActionInputType: 1 keyboard (Unity Key), 2 mouse button
 struct Press { int64_t qpc; bool down; bool mouse; };
+#ifdef __ANDROID__
+struct Touch { int64_t t; int id; bool down, canceled; float x, y; };    // position: 0..1 of the view, from the top left
+#endif
 namespace input {
+#ifdef __ANDROID__
+std::vector<Touch> takeTouches(int64_t until); int64_t lastTouchTime();
+#endif
 void start();                                          // spawns the capture thread(s)
 void setBindings(const std::vector<Binding>& b);
 void setActive(bool on);                               // capture only while a CBF level is being played

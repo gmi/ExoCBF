@@ -7,3 +7,8 @@ build-linux-selftest/
 build-mac/
 build-mac-selftest/
 node_modules/
+build-android/
+build-android-selftest/
+android/build/
+android/lib/
+*.p12

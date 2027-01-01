@@ -263,4 +263,4 @@ site/      the website (React, Tailwind)
 
 ---
 
-<sub>Unofficial fan project, not connected to the makers of Exoracer. You need your own copy of the game, and the downloads contain no game files. The copy made by the Android app skips the game's Google Play licence check. The player artwork on the website comes from Exoracer, used with permission. Uses [MinHook](https://github.com/TsudaKageyu/minhook) by Tsuda Kageyu (BSD licence).</sub>
+<sub>Unofficial fan project, not connected to the makers of Exoracer. You need your own copy of the game, and the downloads contain no game files. The copy made by the Android app skips the game's Google Play licence check, with the developer's permission. The player artwork on the website comes from Exoracer, used with permission. Uses [MinHook](https://github.com/TsudaKageyu/minhook) by Tsuda Kageyu (BSD licence).</sub>

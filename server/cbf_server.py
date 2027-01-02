@@ -662,7 +662,15 @@ def score_board(h, c, q):
         all_ = {x: scores(c, x) for x in G}; played = lambda x, me: sum(len(r["parts"]) for r in all_[x] if not me or p and r["player"] == p["id"])
         if not G: raise Bad("no levels give a playerscore", 404)
         g = max(G, key=lambda x: (played(x, True), played(x, False), -x))
-    g = int(g); rows = all_.get(g) or scores(c, g); i = next((i for i, r in enumerate(rows) if p and r["player"] == p["id"]), -1)
+    g = int(g); rows = all_.get(g) or scores(c, g)
+    if "player" in q:                                    # what one score is made of: the same list, with levels in place of players
+        i, r = next(((i, r) for i, r in enumerate(rows) if str(r["player"]) == q["player"]), (-1, None))
+        if not r: raise Bad("this player has no score in this generation", 404)
+        def part(l, x):
+            t, record, s = r["parts"].get(l, (None, None, 0)); sec = lambda ms: f"{ms / 1000:.3f}"
+            return dict(id=f"level-{l}", displayName=x["name"], clubName="no CBF run" if t is None else f"{sec(t)}, the record" if t == record else f"{sec(t)}, record {sec(record)}", country=0, playerIcon="default", skin="default", speedPoints=round(s, 3))
+        return h.send(200, {"generation": g, "generations": len(G), "score": round(r["score"], 3), "position": i, "leaderboard": {"users": [part(l, x) for l, x in marks().items() if x["gen"] == g]}})
+    i = next((i for i, r in enumerate(rows) if p and r["player"] == p["id"]), -1)
     def user(r): u = json.loads(r["info"]); return dict(id=f"cbf-{r['player']}", displayName=r["name"], clubName=f"{r['tier']}, {len(r['parts'])}/{r['levels']} levels", country=u.get("country", 0), playerIcon=u.get("playerIcon") or "default", skin=u.get("skin") or "default", speedPoints=round(r["score"], 3))
     h.send(200, {"generation": g, "generations": len(G), "score": round(rows[i]["score"], 3) if i >= 0 else 0, "position": i, "leaderboard": {"users": [user(r) for r in rows[:200]]}})
 def get_replay(h, c, q):

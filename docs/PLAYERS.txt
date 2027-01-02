@@ -24,7 +24,8 @@ USE
   The leaderboard window has a CBF tab. Season and Global are the normal boards, with or without CBF. The window opens on
   the CBF tab while CBF is on. The CBF tab has no Friends list, because the CBF server does not know your friends.
   The CBF playerscore is in the main menu: open Leaderboard and choose "CBF playerscore" in the list. The arrows change the
-  generation. Each official level gives up to 1000 points, 1000 for the record and less the further you are behind.
+  generation. Each official level gives up to 1000 points, 1000 for the record and less the further you are behind. Press a
+  player to see what the score is made of.
 
 GOOD TO KNOW
   - Your CBF time is the exact moment you touch the flag. The normal game shows about 14 to 27 ms more for the same run.

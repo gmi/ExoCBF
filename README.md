@@ -107,7 +107,7 @@ You see this message the first time you reach the main menu.
 </tr>
 <tr>
 <td><img src="docs/screenshots/playerscore.png" alt="Leaderboard window of the main menu. CBF playerscore is chosen in the list, below it a list of players with their scores for generation 1"></td>
-<td><b>CBF playerscore</b> in the main menu: open Leaderboard and choose it in the list. The arrows change the generation. <i>(Sample players)</i></td>
+<td><b>CBF playerscore</b> in the main menu: open Leaderboard and choose it in the list. The arrows change the generation. Press a player to see the points, time and record of each level. <i>(Sample players)</i></td>
 </tr>
 </table>
 

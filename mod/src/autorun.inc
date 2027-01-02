@@ -4,7 +4,7 @@
 // step but does not use: the id of a second finger that does not touch. So undo, copy, share and files work, and without the mod the autorun still plays, at 60 per second.
 namespace autorun {
 constexpr int MARK = 0x43424600, PART = MAX_EVENTS_PER_TICK;
-static struct { int steps, frames, state, jump, dir, touch, touchId, index, frame, uiAutorun, uiScreen, uiHistory, uiPos, itemData, itemUi, itemScreen, itemText, itemPlace, dIndex, dAutorun, dStep, items, size, limit, runId; } O;
+static struct { int steps, frames, state, jump, dir, touch, touchId, index, frame, uiAutorun, uiScreen, uiHistory, uiPos, itemData, itemUi, itemScreen, itemText, itemPlace, dIndex, dAutorun, dStep, items, size, limit, runId, all, id; } O;
 static struct { Il2CppClass *step; MI ctor, lists, save, change, update, next, quiet, getType, setType; } M;
 struct Step { void* o; int frames, end; bool jump; int dir; };      // end: in eighths of a frame since the start of the autorun
 static std::vector<void*> items(void* list) { std::vector<void*> r; if (list) for (int i = 0, n = at<int>(list, O.size); i < n; i++) r.push_back(at<void*>(at<void*>(list, O.items), 0x20 + 8 * i)); return r; }
@@ -84,6 +84,13 @@ static void hFrames(void* s, Il2CppString* value, MI m) {
   int n = (int)std::min(1e7, d * PART + .5); if (n < 1 || (n % PART == 0 && !exact(v))) return oFrames(s, value, m);
   setLength(v, i, n); bool yes = true; void* a[] = {&yes}; il2::invoke(M.change, at<void*>(s, O.itemUi), a);
 }
+// + and -: one eighth of a frame, and never shorter than that
+static void nudge(void* s, int by, void (*orig)(void*, MI), MI m) {
+  std::vector<Step> v; size_t i; if (!cfg.enabled || !dataOf(s, v, i)) return orig(s, m); int n = v[i].end - start(v, i) + by; if (n < 1) return;
+  setLength(v, i, n); bool yes = true; void* a[] = {&yes}; il2::invoke(M.change, at<void*>(s, O.itemUi), a);
+}
+static void (*oMore)(void*, MI); static void hMore(void* s, MI m) { nudge(s, 1, oMore, m); }
+static void (*oLess)(void*, MI); static void hLess(void* s, MI m) { nudge(s, -1, oLess, m); }
 // A new step is one whole frame long and starts where the step before it ends. The editor has written its history and the file by then, so both get the end as well.
 static void fixNew(void* w, size_t i) {
   auto v = read(at<void*>(w, O.uiAutorun)); if (i >= v.size() || !i || v[i - 1].end % PART == 0) return; int e = v[i - 1].end; setPart(v[i].o, e);
@@ -95,16 +102,30 @@ static void (*oLast)(void*, MI); static void hLast(void* w, MI m) { oLast(w, m);
 static void (*oDelete)(void*, MI); static void hDelete(void* s, MI m) { std::vector<Step> v; size_t i; if (cfg.enabled && dataOf(s, v, i) && exact(v)) setLength(v, i, v[i].frames * PART); oDelete(s, m); }
 static void (*oPlayLast)(void*, MI); static void hPlayLast(void* w, MI m) { oPlayLast(w, m); void* a = at<void*>(w, O.uiAutorun); if (!cfg.enabled || !a) return; auto v = read(a); if (!v.empty() && v.back().end % PART) il2::invoke(M.next, at<void*>(w, O.uiScreen), nullptr); }
 
+// A bug of the game: Undo and Redo go on with a copy of the autorun that is not in the saved list, so every change after that was lost. The copy takes the place of the old one.
+// This is also done while CBF is off.
+static void (*oUndo)(void*, MI); static void (*oRedo)(void*, MI);
+static void keepCopy(void* w, void* old) {
+  void* now = at<void*>(w, O.uiAutorun); void* g = at<void*>(w, O.uiScreen); auto ld = il2::staticRef(C.localData, "<Instance>k__BackingField"); void* lv = g ? at<void*>(g, F.gsLevel) : nullptr; if (!now || now == old || !ld || !lv) return;
+  void* a[] = {at<void*>(lv, F.lvId)}; auto l = il2::invoke(M.lists, ld, a); void* all = l ? at<void*>(l, O.all) : nullptr; if (!all) return; std::string id = il2::utf8(at<Il2CppString*>(now, O.id)); auto v = items(all);
+  for (size_t i = 0; i < v.size(); i++) if (v[i] == old || (v[i] && il2::utf8(at<Il2CppString*>(v[i], O.id)) == id)) { il2::setRef(at<void*>(all, O.items), 0x20 + 8 * (int)i, now); il2::invoke(M.save, l, nullptr); break; }
+  if (old && at<void*>(g, F.gsAutorun) == old) il2::setRef(g, F.gsAutorun, now);      // the level plays this one, too
+}
+static void hUndo(void* w, MI m) { void* old = at<void*>(w, O.uiAutorun); oUndo(w, m); keepCopy(w, old); }
+static void hRedo(void* w, MI m) { void* old = at<void*>(w, O.uiAutorun); oRedo(w, m); keepCopy(w, old); }
+
 static bool setup() {
   using il2::off; auto N_ = "NyanStudio"; auto au = il2::cls(N_, "Autorun"), st = il2::cls(N_, "AutorunStep"), is = il2::cls(N_, "GameInputState"), to = il2::cls(N_, "GameInputTouch"), g = il2::cls(N_, "GameScreen"), w = il2::cls(N_, "AutorunUI"), it = il2::cls(N_, "AutorunStepItem"), da = il2::cls(N_, "AutorunStepItemData"),
     in = il2::cls("TMPro", "TMP_InputField"), ld = il2::cls(N_, "LocalData"), ll = il2::cls(N_, "LocalAutorunList"), rd = il2::cls(N_, "RunData"); if (!il2::missing.empty()) return false; auto li = il2::fieldClass(au, "steps"); if (!li) return false;
   O = {off(au, "steps"), off(st, "frames"), off(st, "inputState"), off(is, "jump"), off(is, "direction"), off(is, "secondaryTouch"), off(to, "id"), off(g, "autorunIndex"), off(g, "autorunFrame"), off(w, "autorun"), off(w, "gameScreen"), off(w, "history"), off(w, "historyPos"),
-    off(it, "data"), off(it, "autorunUI"), off(it, "gameScreen"), off(it, "framesInputField"), off(it, "framePositionLabel"), off(da, "index"), off(da, "autorun"), off(da, "step"), off(li, "_items"), off(li, "_size"), off(in, "m_CharacterLimit"), off(rd, "id")};
+    off(it, "data"), off(it, "autorunUI"), off(it, "gameScreen"), off(it, "framesInputField"), off(it, "framePositionLabel"), off(da, "index"), off(da, "autorun"), off(da, "step"), off(li, "_items"), off(li, "_size"), off(in, "m_CharacterLimit"), off(rd, "id"), off(ll, "autoruns"), off(au, "id")};
   auto mm = [](Il2CppClass* c, const char* n, int a) { return il2::method(c, n, a); };
   M = {st, mm(st, ".ctor", 0), mm(ld, "GetLocalAutorunList", 1), mm(ll, "Save", 0), mm(w, "RegisterChange", 1), mm(w, "UpdateUI", 0), mm(g, "AutorunNextFrame", 0), mm(in, "SetTextWithoutNotify", 1), mm(in, "get_contentType", 0), mm(in, "set_contentType", 1)};
   if (!il2::missing.empty()) return false; trim();
   return hook(mm(g, "ProcessInput", 0), (void*)hProcess, (void**)&oProcess, "GameScreen.ProcessInput") && hook(mm(g, "CreateAutorunFromRun", 1), (void*)hFromRun, (void**)&oFromRun, "CreateAutorunFromRun") &&
     hook(mm(it, "Initialize", 1), (void*)hItem, (void**)&oItem, "AutorunStepItem.Initialize") && hook(mm(it, "OnChangeFrames", 1), (void*)hFrames, (void**)&oFrames, "OnChangeFrames") && hook(mm(it, "OnClickAddBefore", 0), (void*)hBefore, (void**)&oBefore, "OnClickAddBefore") &&
+    hook(mm(w, "Undo", 0), (void*)hUndo, (void**)&oUndo, "AutorunUI.Undo") && hook(mm(w, "Redo", 0), (void*)hRedo, (void**)&oRedo, "AutorunUI.Redo") &&
+    hook(mm(it, "OnClickFrameIncrease", 0), (void*)hMore, (void**)&oMore, "OnClickFrameIncrease") && hook(mm(it, "OnClickFrameDecrease", 0), (void*)hLess, (void**)&oLess, "OnClickFrameDecrease") &&
     hook(mm(it, "OnClickDelete", 0), (void*)hDelete, (void**)&oDelete, "OnClickDelete") && hook(mm(w, "OnClickAddLast", 0), (void*)hLast, (void**)&oLast, "OnClickAddLast") && hook(mm(w, "OnClickPlayLast", 0), (void*)hPlayLast, (void**)&oPlayLast, "OnClickPlayLast");
 }
 }

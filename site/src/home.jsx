@@ -25,7 +25,7 @@ const TESTED = [
 const FAQ = [
   ["Do I still get medals?", "Not for CBF runs. They give no medals and no achievements. Turn CBF off before you play for those."],
   ["Will I get banned from the normal leaderboard?", "The mod blocks CBF runs from going to the official servers, so they can't end up on the normal leaderboard. I can't speak for the makers of Exoracer."],
-  ["Does it work with autoruns?", "Yes, while CBF is on. Step lengths in the autorun editor can have eighths of a frame, for example 12.375. An autorun made from one of your own CBF runs keeps its exact times, if you played the run with 1.5.8 or newer on this device. Autoruns are never uploaded."],
+  ["Does it work with autoruns?", "Yes, while CBF is on. Step lengths in the autorun editor can have eighths of a frame, for example 12.375, and + and - change them by one eighth. An autorun made from one of your own CBF runs keeps its exact times, if you played the run with 1.5.8 or newer on this device. Autoruns are never uploaded."],
   ["Does it work in races and lobbies?", "Those use normal input, with CBF on or off. You get no advantage over the people you race."],
   ["Can I use a gamepad?", "Yes, with the normal timing of 60 checks per second."],
   ["Which data does the server get?", "Your user id in the game, display name, country, equipped skins and the system you play on, plus the key times and replay of each CBF run that beats your own best on that level. Slower runs stay on your device. For community levels it also gets the level file and its name. The user id ties your CBF account to you. The leaderboard does not show it. The mod never reads or sends your login."],

@@ -24,7 +24,7 @@
 #include <thread>
 
 #ifndef MOD_VERSION
-#define MOD_VERSION "1.5.8"
+#define MOD_VERSION "1.6.0"
 #endif
 #ifdef _WIN32
 #define SYSTEM "windows"

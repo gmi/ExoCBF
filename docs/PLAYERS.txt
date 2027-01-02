@@ -30,6 +30,9 @@ GOOD TO KNOW
   - Races, lobbies and other online modes always use normal input.
   - CBF runs give no medals and no achievements. Play with CBF off for those.
   - Gamepads work, but only with the normal 60 per second timing.
+  - Autoruns use CBF while it is on. Step lengths in the editor can have eighths of a frame, like 12.375. An autorun made
+    from your own CBF run keeps the exact times, if you played the run with 1.5.8 or newer on this device. Autoruns are
+    never uploaded.
   - Levels that use saved variables can be played, but not ranked.
   - The CBF server gets your user id in the game, display name, country, equipped skins, the system you play on, the
     inputs and replay of your best CBF runs, and for community levels the level file and its name. The user id ties your

@@ -252,6 +252,14 @@ The server only takes runs from versions that time input and the finish in the s
 </details>
 
 <details>
+<summary><b>Does it work with autoruns?</b></summary><br>
+
+Yes, while CBF is on. Step lengths in the autorun editor can have eighths of a frame, for example `12.375`. An autorun made from one of your own CBF runs
+keeps its exact times, if you played the run with 1.5.8 or newer on this device. Other runs only have 60 inputs per second in their replay. With CBF off,
+an autorun plays at 60 per second like in the normal game. Autoruns are never uploaded.
+</details>
+
+<details>
 <summary><b>Does it work in races and lobbies?</b></summary><br>
 Online modes always use normal input, so nobody gets an advantage there.
 </details>

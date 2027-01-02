@@ -24,7 +24,7 @@
 #include <thread>
 
 #ifndef MOD_VERSION
-#define MOD_VERSION "1.5.7"
+#define MOD_VERSION "1.5.8"
 #endif
 #ifdef _WIN32
 #define SYSTEM "windows"
@@ -99,6 +99,7 @@ struct Run { bool cbf = false, upload = false, wasOk = false, held = false; std:
   int64_t winEnd = 0, minLag = INT64_MAX; int lagN = 0; std::vector<Event> ev; };
 static Run run; static std::map<std::string, Run> finished; static void* gs; static uint32_t splitTicks;
 static bool inGsStep, inputSeen, overUi;
+namespace autorun { static bool ready, playing; static std::vector<Event> plan; }      // playing: this tick's presses are in "plan", they come from the steps of an autorun
 struct Flag { bool& f; Flag(bool& x) : f(x) { f = true; } ~Flag() { f = false; } };
 
 static const char* blocked(void* g) {                    // reason why this level can not use CBF, or null
@@ -107,7 +108,7 @@ static const char* blocked(void* g) {                    // reason why this leve
   if (at<bool>(ctx, F.ctxSpect)) return "spectating";
   int o = at<int>(ctx, F.ctxOrigin); if (o == 5 || at<void*>(ctx, F.ctxSocket)) return "online lobbies use normal input";
   bool threw = false; auto on = il2::invoke(C.isOnline, g, nullptr, &threw); if (threw || !on || *(bool*)(on + 1)) return "online games use normal input";
-  if (at<void*>(g, F.gsAutorun)) return "autorun";
+  if (at<void*>(g, F.gsAutorun) && !autorun::ready) return "autorun";
   return nullptr;
 }
 static void readBindings(void* level) {
@@ -120,7 +121,7 @@ static void readBindings(void* level) {
 }
 
 #ifdef CBF_SELFTEST
-namespace selftest { static void feed(void*, int64_t, int64_t, std::vector<Press>&); static void done(const char*); static void frame(); static bool setup(); static void trace(void*); static void onRestart(); static void officialAnswer(void*); static void dumpTick(void*, void*, uint32_t); static void writeDump(const std::string&); static bool hookDump(); static double workMs; }
+namespace selftest { static void feed(void*, int64_t, int64_t, std::vector<Press>&); static void done(const char*); static void frame(); static bool setup(); static void trace(void*); static void onRestart(); static void finalized(void*); static void officialAnswer(void*); static void dumpTick(void*, void*, uint32_t); static void writeDump(const std::string&); static bool hookDump(); static double workMs; }
 #define SELFTEST(x) selftest::x
 #else
 #define SELFTEST(x) (void)0
@@ -149,6 +150,7 @@ static void hRestart(void* g, MI m) {
     if (at<int>(ctx, F.ctxOrigin) == 17) { run.upload = false; run.why = "editor"; }
     auto p = il2::invoke(C.persistent, level, nullptr); if (p && *(bool*)(p + 1)) { run.upload = false; run.why = "this level uses saved variables, the server can not replay it"; }
   }
+  if (at<void*>(g, F.gsAutorun)) { run.upload = false; run.why = "autorun"; }
   input::setActive(run.cbf); input::rate();
   if (cfg.enabled && no) logf("CBF off for this run: %s", no);
 }
@@ -177,6 +179,10 @@ static void clientTick(sim::StepFn orig, void* game, float dt, bool partial, MI 
 #else
   auto presses = input::take(end); int64_t lastEvent = input::lastEvent();
 #endif
+  if (autorun::playing) {                                                   // what the player presses meanwhile is thrown away. Afterwards the player can go on
+    autorun::playing = false; std::vector<Event> ev; bool cur = run.held; for (auto& e : autorun::plan) if ((e.kind == EV_DOWN) != cur) { cur = !cur; ev.push_back(e); }
+    run.wasOk = false; run.late.clear(); run.mismatch = 0; run.ev.insert(run.ev.end(), ev.begin(), ev.end()); if (std::any_of(ev.begin(), ev.end(), [](Event& e) { return e.frac; })) splitTicks++;
+    sim::tick(orig, game, dt, partial, m, ev.data(), (int)ev.size(), run.held); run.ticks++; SELFTEST(trace(game)); return; }
 #ifdef CBF_SELFTEST
   selftest::feed(in, start, end, presses);
 #endif
@@ -235,7 +241,7 @@ static bool hRevive(void* c, MI m) { if (run.cbf) { run.upload = false; run.why 
 // ---- keeping CBF runs away from the official servers -----------------------------------------------------------
 // While the game creates the record of a CBF run, its own "autorun" flag is set. The game then marks the run as
 // not uploadable and gives no medals or achievements. The upload calls are blocked as well.
-static std::set<std::string> cbfIds;
+static std::set<std::string> cbfIds; namespace autorun { static void keep(const Run& r); }
 static bool isCbf(const std::string& id) { return cbfIds.count(id) || (run.cbf && run.id == id); }
 static void rememberCbf(const std::string& id) { if (cbfIds.insert(id).second) plat::write(plat::gameDir() + "cbf_runs.txt", id + "\n", true); }
 static void (*oEnding)(void*, MI);
@@ -245,7 +251,7 @@ static void hEnding(void* g, MI m) {
   if (auto lr = at<void*>(g, F.gsLocalRun)) { at<bool>(lr, F.lrAutorun) = true; at<int>(lr, F.lrUpload) = 2; }
   logf("CBF run finished: %u ticks, %zu inputs (%u timed by the mod, %u only seen by the game), %u split ticks%s", run.ticks, run.ev.size(), run.timed, run.followed, splitTicks, input::rate().c_str()); splitTicks = 0;
   static bool told; if (!told && run.followed >= 6 && run.followed > run.timed) { told = true; toast("CBF could not time your presses in this run. That is normal for a gamepad, otherwise please report it"); }
-  finished[run.id] = run;
+  autorun::keep(run); finished[run.id] = run;
 }
 static void (*oUpload)(void*, void*, void*, bool, void*, MI);
 static void hUpload(void* s, void* ctx, void* lr, bool force, void* cb, MI m) {
@@ -374,7 +380,7 @@ static void hFinalize(void* g, void* ctx, void* level, void* lr, void* fin, void
   std::string id = lr ? il2::utf8(at<Il2CppString*>(lr, F.lrId)) : ""; auto it = finished.find(id);
   if (it != finished.end()) {
     Run r = it->second; finished.erase(it);
-    if (!r.upload) toast("CBF run not uploaded: " + r.why);
+    if (!r.upload) { if (r.why != "autorun") toast("CBF run not uploaded: " + r.why); }      // nobody expects an autorun on a leaderboard
     else if (!net::configured()) toast("CBF run saved locally (no server set in cbf.ini)");
     else {
       auto p = il2::invoke(C.getReplayPath, lr, nullptr); std::string replay = p ? plat::read(il2::utf8((Il2CppString*)p)) : "";
@@ -386,7 +392,7 @@ static void hFinalize(void* g, void* ctx, void* level, void* lr, void* fin, void
       }
     }
   }
-  oFinalize(g, ctx, level, lr, fin, bot, race, m);
+  oFinalize(g, ctx, level, lr, fin, bot, race, m); SELFTEST(finalized(lr));
 }
 
 // ---- leaderboard window: a CBF tab next to the normal boards ------------------------------------------------------
@@ -767,6 +773,7 @@ static void hPump(void* s, MI m) {                         // EventSystem.Update
   }
 }
 
+#include "autorun.inc"
 #ifdef CBF_SELFTEST
 #define N "NyanStudio"
 static bool hook(MI, void*, void**, const char*);
@@ -852,6 +859,7 @@ static bool setup() {
 #endif
   if (!il2::missing.empty()) { logf("methods missing: %s", il2::missing.c_str()); ok = false; }
   if (!ok) { plat::hookRemoveAll(); return false; }
+  if (!sv.on && !(autorun::ready = autorun::setup())) { logf("autoruns play without CBF, missing: %s", il2::missing.c_str()); il2::missing.clear(); }      // the rest works without it
 #ifdef CBF_SELFTEST
   if (!plat::env("EXO_CBF_BARE").empty()) {                    // measurement run: nothing of the mod is active except the frame pump
     auto on = [](MI m) { plat::hookEnable(m->methodPointer); }; on(mm(es, "Update", 0)); on(mm(st, "Awake", 0)); if (plat::env("EXO_CBF_BARE") != "nostart") on(mm(sc, "StartGame", 0)); logf("BARE run"); return true; }

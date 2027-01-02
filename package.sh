@@ -13,7 +13,7 @@ for d in $W $L $M; do cp install/cbf.ini $d/; cp docs/PLAYERS.txt $d/README.txt;
 cp mod/build/version.dll install/install-windows.bat $W/
 cp mod/build/version.dll install/install-linux.sh $L/; cp mod/build-linux/{libexocbf.so,Exoracer.x86_64} $L/linux/          # version.dll: for the Windows version under Proton
 cp install/install-mac.sh $M/; cp mod/build-mac/{libexocbf.dylib,Exoracer} $M/mac/
-cp server/cbf_server.py server/cbf_panel.py server/panel.html server/cbf_discord.py server/cbf_video.py server/cbf_marks.py server/marks.json server/discord.png server/builds.txt server/install-vps.sh mod/build/version.dll $S/
+cp server/cbf_server.py server/cbf_rooms.py server/words.txt server/cbf_panel.py server/panel.html server/cbf_discord.py server/cbf_video.py server/cbf_marks.py server/marks.json server/discord.png server/builds.txt server/install-vps.sh mod/build/version.dll $S/
 ! grep -rlaE 'selftest: open' dist || { echo 'a test build got into the package'; exit 1; }
 cd dist; for n in windows linux mac; do python3 -c "import shutil; shutil.make_archive('ExoCBF-$n','zip','.','ExoCBF-$n')"; done
 tar --owner=0 --group=0 --numeric-owner -czf ExoCBF-server.tar.gz ExoCBF-server; [ -z "${KEYSTORE:-}" ] || cp ../android/build/ExoCBF-android.apk .

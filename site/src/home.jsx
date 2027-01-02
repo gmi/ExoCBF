@@ -10,6 +10,7 @@ import board from "./img/leaderboard-cbf.webp";
 import score from "./img/playerscore.webp";
 import verified from "./img/run-verified.webp";
 import rejected from "./img/run-rejected.webp";
+import chess from "./img/advanced-chess.webp";
 
 const CHECK = [
   ["You finish a level", "If it is your best CBF run on that level, the mod sends your key times, finish time and replay to the CBF server."],
@@ -106,6 +107,7 @@ function Home() {
               <figure><img src={score} width="1280" height="720" loading="lazy" className="h-auto w-full rounded-lg" alt="The leaderboard window of the main menu. CBF playerscore is chosen in the list, with the scores for generation 1 below." /><figcaption className="mt-4"><h3>A playerscore</h3><p className="mt-1 text-mist">In the main menu, open Leaderboard and choose CBF playerscore. Every official level gives up to 1000 points. Press a player to see them level by level. These players are made up too.</p></figcaption></figure>
               <figure><img src={verified} width="960" height="540" loading="lazy" className="h-auto w-full rounded-lg" alt="Finish screen with the message: CBF run verified, 11.626s, rank number 1." /><figcaption className="mt-4"><h3>Your rank after a run</h3><p className="mt-1 text-mist">The server answers while you are still on the finish screen.</p></figcaption></figure>
               <figure><img src={rejected} width="960" height="540" loading="lazy" className="h-auto w-full rounded-lg" alt="Finish screen with the message: CBF run rejected, these inputs are a copy of another player's run." /><figcaption className="mt-4"><h3>A reason when it says no</h3><p className="mt-1 text-mist">This run used a copy of another player's key times.</p></figcaption></figure>
+              <figure><img src={chess} width="1280" height="720" loading="lazy" className="h-auto w-full rounded-lg" alt="A chess level. The board is in the middle, with the other side above it and three buttons below." /><figcaption className="mt-4"><h3>Levels for several players</h3><p className="mt-1 text-mist">Turn on Settings, Game, Advanced editor, and your scripts can connect players, save data and run on the server. This chess level does all of that. Play such levels under Advanced in the level browser. <a href={`${REPO}/blob/main/docs/ADVANCED-EDITOR.md`} className="underline underline-offset-4 hover:text-white">Guide for level makers</a></p></figcaption></figure>
             </div>
           </div>
         </section>

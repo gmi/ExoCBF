@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""ExoCBF panel: a web page with a password that shows how the leaderboard server is doing. It only reads.
+"""ExoCBF panel: a web page with a password that shows how the leaderboard server is doing. It reads the databases itself; what can be changed for the advanced levels is changed by the server, which
+is asked through a socket that only its own user can reach.
 
   cbf_panel.py serve        run it. It listens on a socket file (CBF_PANEL_SOCKET) or on localhost (CBF_PANEL_PORT, for tests)
   cbf_panel.py password     set the password (run as root). Everyone is logged out
@@ -10,7 +11,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 import cbf_server as s
 
-CFG = {k: os.environ.get("CBF_PANEL_" + k.upper(), v) for k, v in dict(socket="", port="8788", hash="/etc/exo-cbf/panel.hash", server="/run/exo-cbf/http.sock", cgroup="/sys/fs/cgroup/system.slice/exo-cbf.service", secure="1").items()}
+CFG = {k: os.environ.get("CBF_PANEL_" + k.upper(), v) for k, v in dict(socket="", port="8788", hash="/etc/exo-cbf/panel.hash", server="/run/exo-cbf/http.sock", admin="/run/exo-cbf-admin/admin.sock", cgroup="/sys/fs/cgroup/system.slice/exo-cbf.service", secure="1").items()}
 DAY = 86400; STAY = 30 * DAY; COOKIE = "__Host-cbf" if CFG["secure"] == "1" else "cbf"
 PAGE = Path(__file__).with_name("panel.html")
 
@@ -63,7 +64,41 @@ def db():
         except sqlite3.OperationalError: pass
     return None
 class Unix(http.client.HTTPConnection):
-    def connect(self): self.sock = socket.socket(socket.AF_UNIX); self.sock.settimeout(3); self.sock.connect(CFG["server"])
+    where = "server"
+    def connect(self): self.sock = socket.socket(socket.AF_UNIX); self.sock.settimeout(self.timeout); self.sock.connect(CFG[self.where])
+def ask(j):
+    """Asks the server to change something. Returns what went wrong, or an empty text."""
+    c = Unix("localhost", timeout=10); c.where = "admin"
+    try:
+        c.request("POST", "/", json.dumps(j).encode()); r = c.getresponse(); b = r.read(4096)
+        return "" if r.status == 200 else str(json.loads(b).get("error", "it did not work"))
+    except (OSError, http.client.HTTPException, ValueError): return "the server does not answer"
+    finally: c.close()
+def rooms_db():
+    f = Path(s.CFG["rooms_data"], "saves.sqlite")
+    for mode in ("mode=ro", "mode=ro&immutable=1"):
+        try: c = sqlite3.connect(f"file:{f}?{mode}", uri=True, timeout=5); c.row_factory = sqlite3.Row; c.execute("select count(*) from saves"); return c
+        except sqlite3.OperationalError: pass
+    return None
+def advanced(c, o, p):
+    """The levels of the advanced editor, the rooms that are open now, and what players have reported."""
+    if not c.execute("select 1 from sqlite_master where name='adv'").fetchone(): return
+    now = time.time(); rows = [dict(r) for r in c.execute("""select a.id, a.version, a.name, a.network, a.server, a.size, a.created, a.player, p.name author, p.banned, (select count(*) from adv_likes l where l.level=a.id) likes from adv a join players p on p.id=a.player
+      where a.deleted=0 and a.version=(select max(version) from adv b where b.id=a.id and b.deleted=0) order by a.created desc limit 500""")]
+    rep = {}
+    for r in c.execute("select r.level, r.kind, r.text, r.created, p.name from adv_reports r left join players p on p.id=r.by order by r.id desc limit 500"): rep.setdefault(r["level"], []).append(dict(r))
+    r = rooms_db(); use, lim = {}, {}; o["text_reports"], o["words"] = [], []
+    if r:
+        use = {x[0]: list(x)[1:] for x in r.execute("select level, sum(size*(player<>0)), sum(size*(player=0)), count(distinct nullif(player,0)) from saves group by level")}; lim = {x[0]: list(x)[1:] for x in r.execute("select level, player_kb, level_kb from limits")}
+        o["text_reports"] = [dict(x) for x in r.execute("select id, level, player, name, text, created from reports order by id desc limit 100")]; o["words"] = [x[0] for x in r.execute("select word from words order by word")]; r.close()
+    for x in rows: x["reports"] = rep.get(x["id"], []); x["saves"] = use.get(x["id"], [0, 0, 0]); x["picture"] = s.pic_file(x["id"], x["version"]).exists(); x["limits"] = lim.get(x["id"], [None, None])
+    try: j = json.loads(Path(s.CFG["rooms_data"], "rooms.json").read_text())
+    except (OSError, ValueError): j = {}
+    o["rooms_up"] = now - j.get("written", 0) < 30; o["rooms"] = j.get("rooms", []) if o["rooms_up"] else []; o["adv"] = rows; names = {x["id"]: x["name"] for x in rows}
+    for x in o["rooms"] + o["text_reports"]: x["title"] = names.get(x["level"], x["level"][:13])
+    n = sum(len(x["reports"]) > 0 for x in rows) + len(o["text_reports"])
+    if n: p("warning", f"{n} report{'s' if n > 1 else ''} about advanced levels or players' texts wait for you.")
+    if rows and not o["rooms_up"]: p("serious", "The service for the rooms of advanced levels does not run. Players can not play together.")
 def answers():
     c = Unix("localhost", timeout=3)
     try: c.request("GET", "/healthz"); return c.getresponse().status == 200
@@ -114,7 +149,7 @@ def collect():
     g = st.get("refused", {}).get("your game version differs from the server's, update the game or ask the server owner to update")
     if g and now - g[1] < 2 * DAY: p("warning", f"{g[0]} upload{'s' if g[0] > 1 else ''} came from a version of Exoracer that the server does not know. There may be a game update.", g[1])
     for t, kind, text in [x for x in st.get("problems", []) if now - x[0] < 3 * DAY][-5:]: p("warning" if kind == "engine" else "serious", text if kind == "engine" else f"Error in a {'replay' if kind == 'replay' else 'request'}: {text}", t)
-    c.close(); return o
+    advanced(c, o, p); c.close(); return o
 CACHE = [0, None]; CL = threading.Lock()
 def state():
     with CL:                                              # many open pages cost no more than one
@@ -125,7 +160,7 @@ def state():
 class Panel(s.Handler):
     def reply(self, code, body=b"", ctype="text/html; charset=utf-8", extra=(), nonce=""):
         self.send_response(code); h = self.send_header; h("Content-Type", ctype); h("Content-Length", str(len(body))); h("Connection", "close"); h("Cache-Control", "no-store"); h("X-Content-Type-Options", "nosniff"); h("X-Frame-Options", "DENY"); h("Referrer-Policy", "no-referrer"); h("X-Robots-Tag", "noindex, nofollow")
-        h("Content-Security-Policy", f"default-src 'none'; style-src 'nonce-{nonce}'; script-src 'nonce-{nonce}'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"); h("Strict-Transport-Security", "max-age=31536000")
+        h("Content-Security-Policy", f"default-src 'none'; style-src 'nonce-{nonce}'; script-src 'nonce-{nonce}'; connect-src 'self'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"); h("Strict-Transport-Security", "max-age=31536000")
         for k, v in extra: h(k, v)
         self.end_headers(); self.wfile.write(body)
     def page(self, view, message="", code=200):
@@ -140,6 +175,18 @@ class Panel(s.Handler):
             me = session(self.headers.get("Cookie"))
             if method == "GET" and path == "/": return self.page("panel" if me else "login")
             if method == "GET" and path == "/api/state": return self.reply(200, state(), "application/json") if me else self.reply(401, b"{}", "application/json")
+            if method == "GET" and path.startswith("/api/picture/"):
+                m = re.fullmatch(r"/api/picture/(cbfad000-[0-9a-f-]{27})-(\d{1,6})\.png", path)
+                if not me: raise s.Bad("log in again", 401)
+                try: return self.reply(200, s.pic_file(m[1], int(m[2])).read_bytes(), "image/png")
+                except (TypeError, OSError): raise s.Bad("not found", 404)
+            if method == "POST" and path == "/api/act":      # JSON from our own page only: another site can neither send this type nor the cookie
+                if not me: raise s.Bad("log in again", 401)
+                if self.headers.get("Sec-Fetch-Site", "same-origin") != "same-origin" or self.headers.get("Content-Type", "").split(";")[0] != "application/json": raise s.Bad("bad request", 403)
+                try: self.length = int(self.headers.get("Content-Length", "-1"))
+                except ValueError: self.length = -1
+                if not 0 < self.length <= 4096: raise s.Bad("bad request", 413)
+                e = ask(s.obj(self.body(4096))); CACHE[0] = 0; return self.reply(400 if e else 200, json.dumps({"error": e}).encode(), "application/json")
             if method == "POST" and path in ("/login", "/logout"):
                 if self.headers.get("Sec-Fetch-Site", "same-origin") != "same-origin": raise s.Bad("bad request", 403)
                 try: self.length = int(self.headers.get("Content-Length", "-1"))

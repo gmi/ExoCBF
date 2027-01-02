@@ -10,6 +10,7 @@
 #ifdef __ANDROID__
 #include "android.h"
 #endif
+#include <deque>
 #include <algorithm>
 #include <chrono>
 #include <cstdarg>
@@ -18,13 +19,14 @@
 #include <ctime>
 #include <functional>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <set>
 #include <sstream>
 #include <thread>
 
 #ifndef MOD_VERSION
-#define MOD_VERSION "1.7.1"
+#define MOD_VERSION "2.0.0"
 #endif
 #ifdef _WIN32
 #define SYSTEM "windows"
@@ -53,13 +55,13 @@ static std::string gameHash;                             // SHA-256 of the GameA
 // The accounts on the leaderboard server belong to users of the game, so there is one token for each user who plays here. The user id itself is public and opens nothing.
 // ticket: this device waits until the owner of the server allows it to use the account. Then the ticket is its token. oldToken: from before 1.5.7, for the first user it fits.
 struct Login { std::string token, ticket, code; uint64_t at = 0; int tries = 0; bool joined = false; };      // at: not asked again before this time. joined: the server has seen the old token in this session
-static struct { std::string server, oldToken; std::map<std::string, Login> users; bool enabled = true, introShown = false, updates = true; int hotkey = 8; } cfg;
+static struct { std::string server, oldToken; std::map<std::string, Login> users; bool enabled = true, introShown = false, updates = true, advanced = false; int hotkey = 8; } cfg;
 static void loadCfg() {
   std::istringstream f(plat::read(plat::gameDir() + "cbf.ini")); std::string l;
   while (std::getline(f, l)) {
     while (!l.empty() && (l.back() == '\r' || l.back() == ' ')) l.pop_back(); size_t e = l.find('='); if (l.empty() || l[0] == '#' || e == std::string::npos) continue;
     std::string k = l.substr(0, e), v = l.substr(e + 1);
-    if (k == "server") cfg.server = v; else if (k == "token") cfg.oldToken = v; else if (!k.compare(0, 6, "token.") && !v.empty()) cfg.users[k.substr(6)].token = v; else if (!k.compare(0, 7, "ticket.") && !v.empty()) cfg.users[k.substr(7)].ticket = v; else if (k == "enabled") cfg.enabled = v != "0"; else if (k == "intro_shown") cfg.introShown = v == "1"; else if (k == "updates") cfg.updates = v != "0";
+    if (k == "server") cfg.server = v; else if (k == "token") cfg.oldToken = v; else if (!k.compare(0, 6, "token.") && !v.empty()) cfg.users[k.substr(6)].token = v; else if (!k.compare(0, 7, "ticket.") && !v.empty()) cfg.users[k.substr(7)].ticket = v; else if (k == "enabled") cfg.enabled = v != "0"; else if (k == "intro_shown") cfg.introShown = v == "1"; else if (k == "updates") cfg.updates = v != "0"; else if (k == "advanced_editor") cfg.advanced = v == "1";
     else if (k == "hotkey" && v.size() >= 2 && (v[0] == 'F' || v[0] == 'f')) { int n = atoi(v.c_str() + 1); if (n >= 1 && n <= 12) cfg.hotkey = n; }
   }
   while (!cfg.server.empty() && cfg.server.back() == '/') cfg.server.pop_back();
@@ -69,6 +71,7 @@ static void saveCfg() {
   std::string s = "# ExoCBF settings\n# server: only to use another CBF leaderboard server, e.g. https://cbf.example.com. Empty = the built-in one\nserver=" + (cfg.server == CBF_DEFAULT_SERVER ? "" : cfg.server) +
     "\n# hotkey: turns CBF on and off (F1-F12)\nhotkey=F" + std::to_string(cfg.hotkey) + "\nenabled=" + (cfg.enabled ? "1" : "0") +
     "\n# updates: set to 0 to stop looking for new versions of the mod at the start of the game\nupdates=" + (cfg.updates ? "1" : "0") +
+    "\n# advanced_editor: 1 = levels are uploaded to the CBF server, with network scripts\nadvanced_editor=" + (cfg.advanced ? "1" : "0") +
     "\n# intro_shown: set to 0 to see the welcome message again\nintro_shown=" + (cfg.introShown ? "1" : "0") +
     "\n# token: the secret of this device for the leaderboard server, one for each user of the game who plays here. Do not share it.\n# ticket: this device waits until the owner of the server allows it\n" + (cfg.oldToken.empty() ? "" : "token=" + cfg.oldToken + "\n");
   for (auto& [id, l] : cfg.users) if (!l.token.empty()) s += "token." + id + "=" + l.token + "\n"; else if (!l.ticket.empty()) s += "ticket." + id + "=" + l.ticket + "\n";
@@ -121,7 +124,7 @@ static void readBindings(void* level) {
 }
 
 #ifdef CBF_SELFTEST
-namespace selftest { static void feed(void*, int64_t, int64_t, std::vector<Press>&); static void done(const char*); static void frame(); static bool setup(); static void trace(void*); static void onRestart(); static void finalized(void*); static void officialAnswer(void*); static void dumpTick(void*, void*, uint32_t); static void writeDump(const std::string&); static bool hookDump(); static double workMs; }
+namespace selftest { static void feed(void*, int64_t, int64_t, std::vector<Press>&); static void done(const char*); static void frame(); static bool setup(); static void trace(void*); static void onRestart(); static void finalized(void*); static void officialAnswer(void*); static bool request(void*, void*); static void netAction(int, size_t); static void dumpTick(void*, void*, uint32_t); static void writeDump(const std::string&); static bool hookDump(); static double workMs; }
 #define SELFTEST(x) selftest::x
 #else
 #define SELFTEST(x) (void)0
@@ -141,8 +144,9 @@ static std::vector<Press> touchPresses(int64_t until) {
 static void fingersFollow(bool held) { if (!held) { onButtons.insert(onButtons.end(), fingers.begin(), fingers.end()); fingers.clear(); } else if (fingers.empty()) fingers.swap(onButtons); }   // the game saw it differently, e.g. a finger that slid off a button
 #endif
 static void (*oRestart)(void*, MI);
+static void netStop();
 static void hRestart(void* g, MI m) {
-  gs = g; SELFTEST(onRestart()); oRestart(g, m); run = Run(); run.id = il2::utf8(at<Il2CppString*>(g, F.gsRunId));
+  netStop(); gs = g; SELFTEST(onRestart()); oRestart(g, m); run = Run(); run.id = il2::utf8(at<Il2CppString*>(g, F.gsRunId));
   auto level = at<void*>(g, F.gsLevel); const char* no = blocked(g);
   run.cbf = cfg.enabled && !no; run.upload = run.cbf;
   if (run.cbf && level) {
@@ -223,7 +227,8 @@ static bool (*oOverUi)(void*, V3, MI);
 static bool hOverUi(void* s, V3 p, MI m) { return overUi = oOverUi(s, p, m); }
 #endif
 static void (*oScripts)(void*, float, MI);
-static void hScripts(void* g, float dt, MI m) { sim::scriptsDt(g, dt); oScripts(g, dt, m); }
+namespace network { static void tick(void* g); static void stop(const std::string& why, bool tell); static bool advanced(const std::string& level); }      // network.inc
+static void hScripts(void* g, float dt, MI m) { network::tick(g); sim::scriptsDt(g, dt); oScripts(g, dt, m); }
 static void (*oActivations)(void*, float, MI);
 static void hActivations(void* g, float dt, MI m) { sim::scriptsDt(g, dt); oActivations(g, dt, m); }
 static void (*oEndFlag)(void*, void*, MI); static void* flagCollider;
@@ -256,6 +261,7 @@ static void hEnding(void* g, MI m) {
 static void (*oUpload)(void*, void*, void*, bool, void*, MI);
 static void hUpload(void* s, void* ctx, void* lr, bool force, void* cb, MI m) {
   if (lr && isCbf(il2::utf8(at<Il2CppString*>(lr, F.lrId)))) { logf("official upload skipped for a CBF run"); return; }
+  static int oL = lr ? il2::off((Il2CppClass*)((Object*)lr)->klass, "levelId") : 0; if (lr && network::advanced(il2::utf8(at<Il2CppString*>(lr, oL)))) { toast("Turn CBF on to get on the leaderboard of an advanced level"); return; }
   oUpload(s, ctx, lr, force, cb, m);
 }
 static void (*oUploadTeam)(void*, void*, void*, MI);
@@ -500,36 +506,32 @@ static void hReplayData(Il2CppString* l, int v, Il2CppString* id, Il2CppString* 
 // ---- settings screen: a CBF switch at the top of the Game page -------------------------------------------------------
 static uint32_t switchPin; static bool switchShown;
 static void setEnabled(bool on) { if (cfg.enabled == on) return; cfg.enabled = on; saveCfg(); toast(on ? "CBF ON from the next attempt" : "CBF OFF from the next attempt"); }
+static uint32_t advPin; static bool advShown;
+static void setAdvanced(bool on) { if (cfg.advanced == on) return; cfg.advanced = on; saveCfg(); toast(on ? "Advanced editor ON: levels are uploaded to the CBF server" : "Advanced editor OFF"); }
+static void* switchRow(void* row, void* model, const char* name, const char* label, int place, uint32_t& pin) {      // a copy of a row of the settings with a switch of ours
+  il2::unpin(pin); pin = 0; void* c = ui::copy(row, name); if (!c) return nullptr; void* t = ui::counterpart(row, model, c, ui::cToggle); if (!t) { ui::active(c, false); return nullptr; } ui::mute(t); ui::label(c, label); ui::index(ui::transform(c), place); ui::active(c, true); pin = il2::pin(t); return t;
+}
 static void (*oGameUi)(void*, MI);
 static void hGameUi(void* w, MI m) {
-  oGameUi(w, m); void* t = il2::target(switchPin);
-  if (!ui::alive(t)) {
-    il2::unpin(switchPin); switchPin = 0; void* model = at<void*>(w, F.setModel);   // toggle > Container > row
-    void* row = ui::go(ui::parent(ui::parent(ui::transform(ui::go(model))))); void* c = ui::copy(row, "ClickBetweenFrames"); if (!c) return;
-    t = ui::counterpart(row, model, c, ui::cToggle); if (!t) return ui::active(c, false); ui::mute(t); ui::label(c, "Click between frames (CBF)"); ui::index(ui::transform(c), 0); ui::active(c, true); switchPin = il2::pin(t);
-  }
-  ui::quiet(t, switchShown = cfg.enabled);
+  oGameUi(w, m); void *t = il2::target(switchPin), *a = il2::target(advPin); void* model = at<void*>(w, F.setModel);      // toggle > Container > row
+  auto row = [&] { return ui::go(ui::parent(ui::parent(ui::transform(ui::go(model))))); }; if (!ui::alive(t)) t = switchRow(row(), model, "ClickBetweenFrames", "Click between frames (CBF)", 0, switchPin); if (!ui::alive(a)) a = switchRow(row(), model, "AdvancedEditor", "Advanced editor", 1, advPin);
+  if (t) ui::quiet(t, switchShown = cfg.enabled); if (a) ui::quiet(a, advShown = cfg.advanced);
 }
 #ifdef __ANDROID__                                       // phones have their own settings screen; tablets use the one above
-static uint32_t phonePin; static bool phoneShown;
+static uint32_t phonePin, phoneAdv; static bool phoneShown, phoneAdvShown;
 static void (*oPhoneUi)(void*, MI);
 static void hPhoneUi(void* w, MI m) {
-  oPhoneUi(w, m); void* t = il2::target(phonePin);
-  if (!ui::alive(t)) {
-    il2::unpin(phonePin); phonePin = 0; void* model = at<void*>(w, F.phoneModel); void* tr = ui::transform(ui::go(model));       // up to the part that holds only this switch
-    for (void* p; (p = ui::parent(tr)) && ui::all(ui::go(p), ui::cToggle).size() == 1;) tr = p;
-    void* row = ui::go(tr); void* c = ui::copy(row, "ClickBetweenFrames"); if (!c) return; t = ui::counterpart(row, model, c, ui::cToggle); if (!t) return ui::active(c, false);
-    ui::mute(t); ui::label(c, "Click between frames (CBF)"); ui::index(ui::transform(c), 1); ui::active(c, true); phonePin = il2::pin(t);
-  }
-  ui::quiet(t, phoneShown = cfg.enabled);
+  oPhoneUi(w, m); void *t = il2::target(phonePin), *a = il2::target(phoneAdv); void* model = at<void*>(w, F.phoneModel); auto row = [&] { void* tr = ui::transform(ui::go(model)); for (void* p; (p = ui::parent(tr)) && ui::all(ui::go(p), ui::cToggle).size() == 1;) tr = p; return ui::go(tr); };      // up to the part that holds only this switch
+  if (!ui::alive(t)) t = switchRow(row(), model, "ClickBetweenFrames", "Click between frames (CBF)", 1, phonePin); if (!ui::alive(a)) a = switchRow(row(), model, "AdvancedEditor", "Advanced editor", 2, phoneAdv);
+  if (t) ui::quiet(t, phoneShown = cfg.enabled); if (a) ui::quiet(a, phoneAdvShown = cfg.advanced);
 }
 #endif
+static void pollOne(uint32_t pin, bool& shown, bool& value, void (*set)(bool)) { void* t = il2::target(pin); if (!ui::alive(t)) return; bool on = ui::isOn(t); if (on != shown) { shown = on; set(on); } else if (value != shown) ui::quiet(t, shown = value); }      // the second: F8 was used
 static void pollSwitch() {
 #ifdef __ANDROID__
-  if (void* t = il2::target(phonePin); ui::alive(t)) { bool on = ui::isOn(t); if (on != phoneShown) { phoneShown = on; setEnabled(on); } else if (cfg.enabled != phoneShown) ui::quiet(t, phoneShown = cfg.enabled); }
+  pollOne(phonePin, phoneShown, cfg.enabled, setEnabled); pollOne(phoneAdv, phoneAdvShown, cfg.advanced, setAdvanced);
 #endif
-  void* t = il2::target(switchPin); if (!ui::alive(t)) return; bool on = ui::isOn(t);
-  if (on != switchShown) { switchShown = on; setEnabled(on); } else if (cfg.enabled != switchShown) ui::quiet(t, switchShown = cfg.enabled);   // F8 was used
+  pollOne(switchPin, switchShown, cfg.enabled, setEnabled); pollOne(advPin, advShown, cfg.advanced, setAdvanced);
 }
 
 // ---- first launch: explain the switch once -----------------------------------------------------------------------------
@@ -548,6 +550,12 @@ static bool showAlert(const std::string& head, const std::string& detail, std::i
 }
 static bool hook(MI, void*, void**, const char*);
 #include "score.inc"
+// Something to do a little later on the main thread
+struct Later { uint64_t at; std::function<void()> run; }; static std::vector<Later> waiting;
+static void netStop() { network::stop("", false); }      // a new attempt: the level's scripts start again, and with them their connection
+static void pollLater() { for (size_t i = 0; i < waiting.size(); i++) if (plat::ms() >= waiting[i].at) { auto f = std::move(waiting[i].run); waiting.erase(waiting.begin() + i--); f(); } }
+#include "network.inc"
+#include "advanced.inc"
 static bool showIntro() {
   std::string key = "F" + std::to_string(cfg.hotkey);
   // the headline text is white, the detail text a dim purple: the instructions belong in the first one
@@ -763,7 +771,7 @@ static void hPump(void* s, MI m) {                         // EventSystem.Update
 #ifdef __ANDROID__
   static uint64_t fast; if (plat::ms() > fast) { fast = plat::ms() + 2000; android::wantFastScreen(); }    // again and again: the surface is a new one after the game was in the background
 #endif
-  watchUser(); sendNext(); refreshBoard(); pollTab(); pollSwitch(); pollIntro(); if (cfg.introShown) { pollNote(); pollUpdate(); }
+  watchUser(); sendNext(); refreshBoard(); pollTab(); pollSwitch(); pollLater(); network::frame(); levels::poll(); pollIntro(); if (cfg.introShown) { pollNote(); pollUpdate(); }
 #ifdef CBF_SELFTEST
   selftest::workMs += (plat::now() - w0) * 1000.0 / plat::freq();
 #endif
@@ -863,6 +871,8 @@ static bool setup() {
   if (!ok) { plat::hookRemoveAll(); return false; }
   if (!sv.on && !(autorun::ready = autorun::setup())) { logf("autoruns play without CBF, missing: %s", il2::missing.c_str()); il2::missing.clear(); }      // the rest works without it
   if (!sv.on && !(score::ready = score::setup())) { logf("no playerscore in the leaderboard window, missing: %s", il2::missing.c_str()); il2::missing.clear(); }
+  if (!sv.on && !(network::ready = network::setup())) { logf("no network actions, missing: %s", il2::missing.c_str()); il2::missing.clear(); }
+  if (!sv.on && !(levels::ready = network::ready && levels::setup())) { logf("no advanced levels, missing: %s", il2::missing.c_str()); il2::missing.clear(); }
 #ifdef CBF_SELFTEST
   if (!plat::env("EXO_CBF_BARE").empty()) {                    // measurement run: nothing of the mod is active except the frame pump
     auto on = [](MI m) { plat::hookEnable(m->methodPointer); }; on(mm(es, "Update", 0)); on(mm(st, "Awake", 0)); if (plat::env("EXO_CBF_BARE") != "nostart") on(mm(sc, "StartGame", 0)); logf("BARE run"); return true; }

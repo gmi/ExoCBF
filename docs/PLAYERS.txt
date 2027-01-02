@@ -27,6 +27,10 @@ USE
   generation. Each official level gives up to 1000 points, 1000 for the record and less the further you are behind. Press a
   player to see what the score is made of.
 
+  Advanced levels are in the level browser under "Advanced". Some of them are played with others over the CBF server. To make
+  your own, turn on Settings > Game > "Advanced editor". Your uploads then go to the CBF server instead of the official one.
+  Guide: https://github.com/gmi/ExoCBF/blob/main/docs/ADVANCED-EDITOR.md
+
 GOOD TO KNOW
   - Your CBF time is the exact moment you touch the flag. The normal game shows about 14 to 27 ms more for the same run.
   - Version 1.4.2 or newer is needed to upload runs. To update from 1.5.0 or older, run the installer again.
@@ -40,6 +44,8 @@ GOOD TO KNOW
   - The CBF server gets your user id in the game, display name, country, equipped skins, the system you play on, the
     inputs and replay of your best CBF runs, and for community levels the level file and its name. The user id ties your
     CBF account to you. The leaderboard does not show it. The mod never reads or sends your login.
+  - In advanced levels with others, the players in your room see your name, your skin, where you are and what you type. The
+    server also gets the size of your screen, for the level. Type /mute NAME or /report NAME against unpleasant players.
   - You have to be logged in to the game, a guest account is enough. Without a login your run waits until you log in.
   - There is one CBF account for each user of the game. On a second device, or after you deleted cbf.ini, the game shows
     a short code. Tell it to the owner of the leaderboard server, who can then allow that device. Keep the game open

@@ -1,14 +1,14 @@
 import { useEffect, useState } from "react";
 
 export const REPO = "https://github.com/gmi/ExoCBF";
-export const VERSION = "1.7.1";
+export const VERSION = "2.0.0";
 export const HOME = import.meta.env.BASE_URL;
 export const GUIDE = HOME + "install/";
 export const SYSTEMS = {
-  windows: { name: "Windows", file: "ExoCBF-windows.zip", size: "0.2 MB" },
-  linux: { name: "Linux", file: "ExoCBF-linux.zip", size: "0.5 MB" },
-  mac: { name: "Mac", file: "ExoCBF-mac.zip", size: "0.3 MB" },
-  android: { name: "Android", file: "ExoCBF-android.apk", size: "0.6 MB" },
+  windows: { name: "Windows", file: "ExoCBF-windows.zip", size: "0.4 MB" },
+  linux: { name: "Linux", file: "ExoCBF-linux.zip", size: "0.9 MB" },
+  mac: { name: "Mac", file: "ExoCBF-mac.zip", size: "0.5 MB" },
+  android: { name: "Android", file: "ExoCBF-android.apk", size: "0.7 MB" },
 };
 export const download = (id) => `${REPO}/releases/latest/download/${SYSTEMS[id].file}`;
 

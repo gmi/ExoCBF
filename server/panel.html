@@ -17,6 +17,8 @@ svg.chart { display: block; width: 100%; height: auto; overflow: visible; } svg.
 .scroll { overflow-x: auto; } table { width: 100%; border-collapse: collapse; font-size: 14px; } th { text-align: left; font-weight: 500; color: var(--ink2); font-size: 13px; } th, td { padding: 7px 12px 7px 0; border-bottom: 1px solid var(--grid); vertical-align: top; white-space: nowrap; } td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; } td.n + td:not(.n), th.n + th:not(.n) { padding-left: 14px; } td.w { white-space: normal; min-width: 190px; overflow-wrap: anywhere; } tr:last-child td { border-bottom: 0; } td .state { font-weight: 400; } #more { margin-top: 12px; }
 button, input, select { font: inherit; color: inherit; background: var(--card); border: 1px solid var(--axis); border-radius: 8px; padding: 8px 12px; min-height: 40px; } button { cursor: pointer; } button.main { background: var(--s1); border-color: var(--s1); color: #fff; font-weight: 600; } button:hover { filter: brightness(1.08); } :focus-visible { outline: 2px solid var(--s1); outline-offset: 2px; } details summary { cursor: pointer; color: var(--ink2); font-size: 13px; margin-top: 10px; }
 .login { max-width: 360px; margin: 14vh auto 0; } .login form { display: grid; gap: 12px; margin-top: 14px; } .login input { width: 100%; } .error { color: var(--critical); min-height: 1.4em; } .stale { opacity: .55; }
+h3 { font-size: 15px; margin: 18px 0 4px; } td button, .words button { min-height: 32px; padding: 4px 10px; font-size: 13px; } td .acts { display: flex; flex-wrap: wrap; gap: 6px; } #advE:empty { display: none; } .words { justify-content: flex-start; margin-top: 8px; } #words { display: flex; flex-wrap: wrap; gap: 6px; } button.danger { color: var(--critical); border-color: var(--critical); }
+td img { border-radius: 6px; display: block; } dialog { color: inherit; max-width: 440px; width: calc(100% - 32px); } dialog::backdrop { background: rgba(0,0,0,.5); } dialog form { display: grid; gap: 12px; } dialog .acts { display: flex; gap: 8px; justify-content: flex-end; } dialog label { display: grid; gap: 4px; } .reports { margin: 4px 0 0; padding-left: 18px; }
 </style>
 </head>
 <body>
@@ -35,6 +37,11 @@ button, input, select { font: inherit; color: inherit; background: var(--card); 
     <section class="card"><div class="bar"><h2>Requests per hour</h2><span class="dim small">last 48 hours</span></div><div id="hours"></div><details><summary>Show as a table</summary><div class="scroll"><table id="hoursT"></table></div></details></section>
   </div>
   <section class="card"><div class="bar"><h2>Latest runs</h2><div class="bar"><select id="fs" aria-label="Result"><option value="">All results</option><option value="good">Accepted</option><option value="rejected">Refused</option><option value="failed">Server error</option></select><input id="fq" type="search" placeholder="Player or level" aria-label="Player or level"></div></div><div class="scroll"><table id="runs"></table></div><p><button id="more" hidden></button></p></section>
+  <section class="card" id="advS" hidden><div class="bar"><h2>Advanced levels</h2><div class="bar"><span class="dim small" id="rooms"></span><input id="aq" placeholder="Level or author" aria-label="Search for a level or an author" maxlength="60"></div></div><p class="error" id="advE" role="alert"></p><div class="scroll"><table id="adv"></table></div>
+    <div id="openS" hidden><h3>Rooms that are open now</h3><div class="scroll"><table id="open"></table></div></div>
+    <div id="textS" hidden><h3>Reported texts</h3><div class="scroll"><table id="texts"></table></div></div>
+    <h3>Words that are replaced by stars</h3><p class="dim small">In texts that players type for others. A list of slurs comes with the server, these are added to it. Changes count after a few seconds.</p><form id="wordF" class="bar words"><input id="word" maxlength="40" aria-label="New word" placeholder="New word"><button>Add</button><span id="words"></span></form></section>
+  <dialog id="dlg" class="card"><form method="dialog" id="dlgF"></form></dialog>
   <section class="card"><div class="bar"><h2>Players</h2><span class="dim small" id="pn"></span></div><div class="scroll"><table id="players"></table></div></section>
   <div class="two">
     <section class="card"><div class="bar"><h2>Most played levels</h2></div><div class="scroll"><table id="levels"></table></div></section>
@@ -86,7 +93,40 @@ function runs() {
   const shown = all ? list : list.slice(0, 20); $("more").hidden = list.length <= 20; $("more").textContent = all ? "Show only 20" : `Show all ${list.length}`;
   table("runs", ["When", "Player", "Level", "#Time", "Result", "Sent from"], shown.map((r) => { const [s, v] = (r.client || "").split(" "), result = good(r) ? state("good", r.status === "accepted" ? "Accepted, current best" : "Accepted") : r.status === "rejected" ? state("critical", "Refused: " + (r.error || "")) : r.status === "failed" ? state("serious", "Server error") : state("wait", r.status === "running" ? "Being checked" : "Waiting"); if (r.status === "rejected") result.wide = true; return [time(r.created, D.now), r.name, level(r), sec(r.ms), result, s ? `${SYS[s] || s} ${v || ""}` : "–"]; }), D.runs && D.runs.length ? "No run matches." : "No runs yet.");
 }
+// ---- what can be changed. Every change asks first, except words
+async function act(what) {
+  $("advE").textContent = "";
+  try { const r = await fetch("/api/act", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(what) }); if (r.status === 401) return location.reload(); if (!r.ok) { const t = await r.text(); let e = t; try { e = JSON.parse(t).error; } catch { } throw e; } }
+  catch (e) { $("advE").textContent = `That did not work: ${typeof e === "string" ? e : "no connection"}.`; $("advE").scrollIntoView({ block: "nearest" }); }
+  document.querySelectorAll("#adv details[open]").forEach((x) => { x.open = false; }); document.activeElement?.blur(); load();      // the lists are not drawn again while one is being used
+}
+function ask(title, text, button, danger, fields, then) {
+  const inputs = fields.map(([n, v, hint]) => [n, el("input", { type: "number", min: 0, max: 1000000000, step: 1, inputmode: "numeric", placeholder: hint, ...(v == null ? {} : { value: v }) })]);
+  const no = el("button", { value: "no", type: "submit", formnovalidate: "" }, "Cancel"), yes = el("button", { value: "yes", type: "submit", class: danger ? "danger" : "main" }, button);
+  $("dlgF").replaceChildren(el("h2", {}, title), el("p", { class: "dim" }, text), ...inputs.map(([n, i]) => el("label", {}, n, i)), el("div", { class: "acts" }, no, yes));
+  $("dlg").onclose = () => { if ($("dlg").returnValue === "yes") then(inputs.map(([, i]) => i.value === "" ? null : Number(i.value))); }; $("dlg").returnValue = ""; $("dlg").showModal(); if (!inputs.length) no.focus();
+}
+const btn = (t, f, danger) => { const b = el("button", danger ? { class: "danger", type: "button" } : { type: "button" }, t); b.addEventListener("click", f); return b; }, acts = (...b) => el("div", { class: "acts" }, ...b);
+const block = (n, name, now) => now ? btn("Unblock", () => act({ do: "unban", player: n })) : btn("Block", () => ask(`Block ${name}?`, "This player can not upload runs or levels or play advanced levels with others any more, and their runs and levels are hidden. You can undo this.", "Block", true, [], () => act({ do: "ban", player: n })), true);
+function adv() {
+  const d = D, q = $("aq").value.trim().toLowerCase(), kb = (b) => b < 1024 ? `${b} B` : size(b); $("advS").hidden = !d.adv; if (!d.adv) return;
+  const on = d.rooms || []; $("rooms").textContent = d.rooms_up ? `${on.reduce((a, r) => a + r.players.length, 0)} playing in ${on.length} room${on.length === 1 ? "" : "s"}` : "";
+  const list = d.adv.filter((l) => !q || [l.name, l.author, l.id].some((x) => x.toLowerCase().includes(q)));
+  table("adv", ["Picture", "Level", "By", "Saved data", "Reports", ""], list.map((l) => {
+    const [p, a, n] = l.saves, [lp, la] = l.limits, limit = btn("Limits", () => ask(`Saved data of "${l.name}"`, "In KB. Leave a field empty for the normal limit. What is already saved stays, even when it is more.", "Save", false, [["For each player", lp, "64"], ["For the save that everyone shares", la, "no limit"]], ([x, y]) => act({ do: "limits", level: l.id, player_kb: x, level_kb: y })));
+    const why = l.reports.length ? el("details", {}, el("summary", {}, state("warning", `${l.reports.length}`)), el("ul", { class: "reports" }, ...l.reports.map((r) => el("li", {}, `${r.name || "?"}: ${r.text || "no text"} `, el("span", { class: "dim" }, ago(r.created, d.now))))), btn("Dismiss", () => act({ do: "dismiss", level: l.id }))) : "none"; if (why instanceof Node) why.wide = true;
+    const two = (a, b) => el("div", {}, a, el("div", { class: "dim small" }, b)), kind = l.server ? "network and server scripts" : l.network ? "network scripts" : "no network scripts";
+    const pic = l.picture ? el("img", { src: `/api/picture/${l.id}-${l.version}.png`, width: 90, height: 60, alt: `Picture of ${l.name}`, loading: "lazy" }) : el("span", { class: "dim small" }, "none");
+    return [pic, two(el("span", { title: l.id }, l.name), `v${l.version}, ${ago(l.created, d.now)}, ${l.likes} like${l.likes === 1 ? "" : "s"}, ${kind}`), l.banned ? el("span", {}, l.author, el("span", { class: "dim" }, " (blocked)")) : l.author,
+      el("div", { class: "small" }, el("div", {}, `${kb(p)} of ${n} player${n === 1 ? "" : "s"}, `, el("span", { class: "dim" }, `limit ${(lp ?? 64).toLocaleString()} KB each`)), el("div", {}, `${kb(a)} shared, `, el("span", { class: "dim" }, la == null ? "no limit" : `limit ${la.toLocaleString()} KB`))), why, acts(limit, ...(l.picture ? [btn("Remove picture", () => ask(`Remove the picture of "${l.name}"?`, "The level stays. The picture is deleted for good.", "Remove", true, [], () => act({ do: "delete picture", level: l.id })), true)] : []), ...(p || a ? [btn("Clear saves", () => ask(`Delete all saved data of "${l.name}"?`, "What players and the level have saved is gone for good.", "Delete", true, [], () => act({ do: "clear save", level: l.id })), true)] : []), btn("Delete", () => ask(`Delete "${l.name}"?`, "All versions of the level are deleted for good, and everyone in it is sent out.", "Delete", true, [], () => act({ do: "delete level", level: l.id })), true), block(l.player, l.author, l.banned))];
+  }), q ? "No level fits." : "Nobody has uploaded one yet.");
+  $("openS").hidden = !on.length; if (on.length) table("open", ["Level", "Room", "Players", "#Open for", "#Processor time of its scripts"], on.map((r) => [r.title, r.code + (r.private ? " (private)" : ""), wide(r.players.join(", ")), long(r.age), r.scripts ? `${r.cpu.toFixed(1)} s` : "none"]));
+  const t = d.text_reports || []; $("textS").hidden = !t.length; if (t.length) table("texts", ["Player", "Last texts", "Level", "When", ""], t.map((r) => { const x = wide(r.text); x.style.whiteSpace = "pre-wrap"; const p = (d.players || []).find((y) => y.id === r.player); return [r.name, x, r.title, time(r.created, d.now), acts(btn("Dismiss", () => act({ do: "dismiss text", report: r.id })), block(r.player, r.name, p && p.banned))]; }));
+  $("words").replaceChildren(...(d.words || []).map((w) => { const b = btn(`${w} ×`, () => act({ do: "no word", word: w })); b.setAttribute("aria-label", `Remove ${w}`); return b; }));
+}
+$("aq").addEventListener("input", adv); $("wordF").addEventListener("submit", (e) => { e.preventDefault(); const w = $("word").value.trim(); if (w) { $("word").value = ""; act({ do: "word", word: w }); } });
 function draw() {
+  if (!$("dlg").open && !document.activeElement?.closest?.("#advS table") && !document.querySelector("#adv details[open]")) adv();
   const d = D, c = d.counts || {}, t = d.day || {}, sum = (o) => Object.values(o).reduce((a, b) => a + b, 0), bad = d.problems.find((p) => p.level === "critical");
   $("status").replaceChildren(icon(bad ? "critical" : d.problems.length ? "warning" : "good"), bad ? "Down" : d.problems.length ? "Running, needs attention" : "Running");
   const use = cpu && d.cpu != null && d.now > cpu[0] ? (d.cpu - cpu[1]) / 1e4 / (d.now - cpu[0]) : null; if (d.cpu != null && (!cpu || d.now !== cpu[0])) cpu = [d.now, d.cpu];

@@ -111,6 +111,19 @@ You see this message the first time you reach the main menu.
 </tr>
 </table>
 
+**Make levels for several players.** Turn on Settings &gt; Game &gt; Advanced editor. Your uploads then go to the CBF server, and scripts can connect players, share and save variables, and run on the server. Play such levels under Advanced in the level browser. [Guide for level makers](docs/ADVANCED-EDITOR.md)
+
+<table>
+<tr>
+<td width="50%"><img src="docs/screenshots/advanced-chess.png" alt="A chess level. The board is in the middle, above it the name of the other player, below it three buttons"></td>
+<td width="50%"><img src="docs/screenshots/advanced-script.png" alt="The script window of the editor. Runs on server is switched on, and Starts on is set to Network: Message received"></td>
+</tr>
+<tr>
+<td><b>Chess</b> online or against the computer. The server knows the rules and refuses moves that are not legal.</td>
+<td><b>A script</b> that runs on the server each time a player sends it a message.</td>
+</tr>
+</table>
+
 ## How it works
 
 <img src="docs/how-cbf-works.svg" width="900" alt="Timeline. Normal: a press at 21.7 ms counts at the next step, 11.7 ms late. CBF: the step is split at the press">
@@ -182,6 +195,9 @@ tar xzf ExoCBF-server.tar.gz && sudo ./ExoCBF-server/install-vps.sh --game ~/Exo
 
 **4. Send your players the file for their system from `dist/`.** The Android app is only built if you set a signing key, see `android/build.sh`.
 
+Advanced levels need one more program, `room/exoroom`, next to `install-vps.sh`. It reads the level files and runs their server scripts. It is not part of this
+repository or the download, so a server of your own refuses advanced levels and does everything else.
+
 The server needs almost no memory while idle. A replay uses about 0.6 GB and the game stops again after 90 seconds without work.
 
 <details>
@@ -212,8 +228,8 @@ stranger's runs stay, remove them with `delete-run`. Requests end after 7 days.
 <br>
 
 Add `--panel panel.example.com` when you run `install-vps.sh`, then set a password with `sudo cbf-panel-password`. The page shows
-players, runs, refused uploads, errors, memory and storage, and what needs your attention. It only reads: to delete runs or block
-players you use the commands above. After 5 wrong passwords an address has to wait 15 minutes.
+players, runs, refused uploads, errors, memory and storage, and what needs your attention. For advanced levels it also lets you
+set how much they may save, delete them or their pictures, block players, and read reports. Runs are deleted with the commands above. After 5 wrong passwords an address has to wait 15 minutes.
 
 To post runs on Discord, create `/etc/exo-cbf/discord.json` with two webhooks and run `install-vps.sh` again:
 

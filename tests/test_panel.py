@@ -33,6 +33,10 @@ check("server down is reported", not json.loads(st[1])["up"] and any(q["level"] 
 check("made-up and changed cookies", all(req("GET", "/api/state", cookie=q)[0] == 401 for q in ("__Host-cbf=x", ck[:-1] + ("a" if ck[-1] != "a" else "b"), "__Host-cbf=", "=;;\"", "cbf=" + ck.split("=")[1])))
 odd = [req("GET", q, cookie=ck)[0] for q in ("/hash", "/../hash", "/panel.html", "/api/state/", "/login")] + [req("POST", "/api/state", b"", cookie=ck)[0], req("DELETE", "/", cookie=ck)[0]]; check("other addresses and methods", odd == [404] * 6 + [501] and req("GET", "//api/state")[0] == 401, odd)
 check("hidden second request", req("GET", "/", b"GET /api/state HTTP/1.1\r\n\r\n", cookie=ck)[0] == 400); check("huge form", req("POST", "/login", b"password=" + b"x" * 100000)[0] == 413)
+check("pictures of levels: only with a login, and no other files", req("GET", "/api/picture/cbfad000-0000-0000-0000-000000000000-1.png")[0] == 401 and [req("GET", "/api/picture/" + q, cookie=ck)[0] for q in ("cbfad000-0000-0000-0000-000000000000-1.png", "../cbf.sqlite", "..%2f..%2fcbf.sqlite", "cbfad000-/../../../etc/passwd-1.png")] == [404] * 4)
+J = dict(Content_Type="application/json"); act = lambda b=b'{"do":"ban","player":1}', **h: req("POST", "/api/act", b, **h)[0]
+check("changes: not without login", act(**J) == 401 and act(cookie="__Host-cbf=x", **J) == 401); check("changes: not from another site", act(cookie=ck, Sec_Fetch_Site="cross-site", **J) == 403 and act(cookie=ck, Sec_Fetch_Site="same-site", **J) == 403); check("changes: not from a form", act(cookie=ck, Content_Type="text/plain") == 403 and act(cookie=ck) == 403)
+check("changes: nonsense and too much", act(b"[]", cookie=ck, **J) == 400 and act(b"{", cookie=ck, **J) == 400 and act(b"{" + b" " * 5000 + b"}", cookie=ck, **J) == 413 and req("GET", "/api/act", cookie=ck)[0] == 404); check("changes: the server does not answer", act(cookie=ck, **J) == 400 and c.execute("select banned from players where id=1").fetchone()[0] == 0)
 before = c.execute("select count(*) from runs").fetchone()[0]; import cbf_panel; d = cbf_panel.db(); ro = False
 try: d.execute("delete from runs")
 except sqlite3.OperationalError: ro = True

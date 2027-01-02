@@ -6,10 +6,11 @@
 # Discord: put your webhooks in /etc/exo-cbf/discord.json (see cbf_discord.py) and run this again. Runs that reach the top 10 are posted there, first places with a
 #   video. --no-video switches the videos off (they need 2 GB for a second copy of Wine's files, and 1.5 GB of memory for about 20 seconds each)
 # --game is your copy of the Windows version of Exoracer. It is needed for the replays and must be the version the players have.
+# Advanced levels (own levels with network scripts) need the program room/exoroom next to this file, and --domain.
 # Run it again with a new --game folder after a game update. Data in /var/lib/exo-cbf is kept.
-set -euo pipefail; cd "$(dirname "$(readlink -f "$0")")"
+set -euo pipefail; cd "$(dirname "$(readlink -f "$0")")"; ROOMS=/var/lib/exo-cbf-rooms
 APP=/opt/exo-cbf DATA=/var/lib/exo-cbf GAME="" VIDEO=1 DOMAIN="" PANEL="" PORT=8787 U=exocbf
-while [ $# -gt 0 ]; do case "$1" in --game) GAME="${2:?}"; shift;; --domain) DOMAIN="${2:?}"; shift;; --panel) PANEL="${2:?}"; shift;; --port) PORT="${2:?}"; shift;; --no-video) VIDEO="";; *) sed -n '2,11p' "$0"; exit 1;; esac; shift; done
+while [ $# -gt 0 ]; do case "$1" in --game) GAME="${2:?}"; shift;; --domain) DOMAIN="${2:?}"; shift;; --panel) PANEL="${2:?}"; shift;; --port) PORT="${2:?}"; shift;; --no-video) VIDEO="";; *) sed -n '2,12p' "$0"; exit 1;; esac; shift; done
 die() { echo "ERROR: $*" >&2; exit 1; }
 [ "$(id -u)" = 0 ] || die "run this with sudo"
 [ "$(uname -m)" = x86_64 ] || die "the game needs an x86-64 server, this one is $(uname -m)"
@@ -30,14 +31,15 @@ id $U >/dev/null 2>&1 || useradd --system --home-dir $DATA --shell /usr/sbin/nol
 systemctl stop exo-cbf 2>/dev/null || true
 install -d -m 755 $APP; install -d -m 700 -o $U -g $U $DATA
 if [ -n "$GAME" ] && [ "$(readlink -f "$GAME")" != "$(readlink -f $APP/game 2>/dev/null)" ]; then rm -rf $APP/game.new; cp -r "$GAME" $APP/game.new; rm -rf $APP/game; mv $APP/game.new $APP/game; fi
-install -m 644 cbf_server.py cbf_panel.py panel.html cbf_discord.py cbf_video.py cbf_marks.py marks.json discord.png builds.txt $APP/; rm -rf $APP/video; [ ! -d video ] || cp -r video $APP/video; rm -rf $APP/sim; [ ! -d sim ] || { install -d $APP/sim; install -m 755 sim/sim-* $APP/sim/; install -m 644 sim/GAME $APP/sim/; }      # checks most runs without the game
+ROOM=""; [ -z "$DOMAIN" ] || [ ! -f room/exoroom ] || ROOM=1
+install -m 644 cbf_server.py cbf_rooms.py words.txt cbf_panel.py panel.html cbf_discord.py cbf_video.py cbf_marks.py marks.json discord.png builds.txt $APP/; rm -rf $APP/video; [ ! -d video ] || cp -r video $APP/video; rm -rf $APP/room; [ -z "$ROOM" ] || install -D -m 755 room/exoroom $APP/room/exoroom; rm -rf $APP/sim; [ ! -d sim ] || { install -d $APP/sim; install -m 755 sim/sim-* $APP/sim/; install -m 644 sim/GAME $APP/sim/; }      # checks most runs without the game
 install -m 644 version.dll $APP/game/version.dll; rm -f $APP/game/cbf.ini $APP/game/cbf_runs.txt
 chown -R root:root $APP; chmod -R u=rwX,go=rX $APP; : > $APP/game/cbf.log; chown $U $APP/game/cbf.log
 SOCK=/run/exo-cbf/http.sock HEALTH=(http://127.0.0.1:$PORT/healthz)
 if [ -n "$DOMAIN" ]; then                                # no network at all: Caddy reaches the server through a socket file, and the game engine reaches nothing, not even other services on this machine
-  LISTEN="CBF_SOCKET=$SOCK CBF_TRUST_PROXY=1" HEALTH=(--unix-socket $SOCK http://localhost/healthz)
-  NET=$'ReadWritePaths=/run/exo-cbf\nPrivateNetwork=yes\nIPAddressDeny=any\nIPAddressAllow=localhost'
-  echo "d /run/exo-cbf 0750 $U caddy -" > /etc/tmpfiles.d/exo-cbf.conf; systemd-tmpfiles --create /etc/tmpfiles.d/exo-cbf.conf      # only the server and Caddy get in; made again at every boot
+  LISTEN="CBF_SOCKET=$SOCK CBF_TRUST_PROXY=1 CBF_ADMIN_SOCKET=/run/exo-cbf-admin/admin.sock CBF_ROOMS_DATA=$ROOMS" HEALTH=(--unix-socket $SOCK http://localhost/healthz)
+  NET=$'ReadWritePaths=/run/exo-cbf /run/exo-cbf-admin -/var/lib/exo-cbf-rooms\nPrivateNetwork=yes\nIPAddressDeny=any\nIPAddressAllow=localhost'
+  printf 'd /run/exo-cbf 0750 %s caddy -\nd /run/exo-cbf-admin 0700 %s %s -\n' $U $U $U > /etc/tmpfiles.d/exo-cbf.conf; systemd-tmpfiles --create /etc/tmpfiles.d/exo-cbf.conf      # only the server and Caddy get in, and into the second one only the server and the panel; made again at every boot
 else LISTEN="CBF_HOST=0.0.0.0 CBF_PORT=$PORT CBF_TRUST_PROXY=0" NET=""; fi
 
 cat > /etc/systemd/system/exo-cbf.service <<S
@@ -86,14 +88,14 @@ WantedBy=multi-user.target
 S
 if [ -n "$PANEL" ]; then
   echo "d /run/exo-cbf-panel 0750 $U caddy -" > /etc/tmpfiles.d/exo-cbf-panel.conf; systemd-tmpfiles --create /etc/tmpfiles.d/exo-cbf-panel.conf; install -d -m 755 /etc/exo-cbf
-  # its own process, so that it can be locked up further: it can read the data, but write nothing
+  # its own process, so that it can be locked up further: it can read the data, but write nothing. What it changes, it asks the server to change
   cat > /etc/systemd/system/exo-cbf-panel.service <<S
 [Unit]
 Description=ExoCBF panel (web page that shows how the ExoCBF server is doing)
 After=network.target exo-cbf.service
 [Service]
 User=$U
-Environment=CBF_DATA=$DATA CBF_GAME=$APP/game CBF_TRUST_PROXY=1 CBF_PANEL_SOCKET=/run/exo-cbf-panel/http.sock CBF_PANEL_SERVER=$SOCK PYTHONDONTWRITEBYTECODE=1
+Environment=CBF_DATA=$DATA CBF_GAME=$APP/game CBF_TRUST_PROXY=1 CBF_PANEL_SOCKET=/run/exo-cbf-panel/http.sock CBF_PANEL_SERVER=$SOCK CBF_PANEL_ADMIN=/run/exo-cbf-admin/admin.sock CBF_ROOMS_DATA=$ROOMS PYTHONDONTWRITEBYTECODE=1
 ExecStart=/usr/bin/python3 -u $APP/cbf_panel.py serve
 Restart=always
 RestartSec=5
@@ -132,6 +134,60 @@ UMask=0077
 WantedBy=multi-user.target
 S
   printf '#!/bin/sh\n# sets the password of the web panel\nexec env CBF_DATA=%s CBF_GAME=%s/game CBF_USER=%s PYTHONDONTWRITEBYTECODE=1 python3 %s/cbf_panel.py password\n' $DATA $APP $U $APP > /usr/local/bin/cbf-panel-password; chmod 755 /usr/local/bin/cbf-panel-password
+fi
+systemctl disable --now exo-cbf-rooms 2>/dev/null || true
+if [ -z "$ROOM" ]; then rm -f /etc/systemd/system/exo-cbf-rooms.service; else
+  install -d -m 700 -o $U -g $U $ROOMS
+  # the live part of the advanced levels: its own process without a network, and the scripts of each level run in one more process that locks itself up
+  cat > /etc/systemd/system/exo-cbf-rooms.service <<S
+[Unit]
+Description=ExoCBF rooms (players of advanced levels who play together, and the server scripts of these levels)
+After=exo-cbf.service
+[Service]
+User=$U
+Environment=CBF_DATA=$DATA CBF_ROOMS_DATA=$ROOMS CBF_ROOMS_SOCKET=/run/exo-cbf/rooms.sock CBF_TRUST_PROXY=1 PYTHONDONTWRITEBYTECODE=1
+ExecStart=/usr/bin/python3 -u $APP/cbf_rooms.py
+Restart=always
+RestartSec=3
+TimeoutStopSec=15
+MemoryMax=1500M
+TasksMax=500
+OOMPolicy=continue
+CPUQuota=200%
+CPUWeight=15
+Nice=8
+OOMScoreAdjust=700
+LimitNOFILE=8192
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=$ROOMS /run/exo-cbf
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+IPAddressDeny=any
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictAddressFamilies=AF_UNIX
+SystemCallArchitectures=native
+SystemCallFilter=@system-service seccomp
+SystemCallFilter=~@privileged
+SystemCallErrorNumber=EPERM
+CapabilityBoundingSet=
+UMask=0077
+[Install]
+WantedBy=multi-user.target
+S
 fi
 systemctl disable --now exo-cbf-video 2>/dev/null || true
 if [ -z "$VIDEO" ]; then rm -rf $DATA/videos /etc/systemd/system/exo-cbf-video.service /var/lib/exo-cbf-video; else
@@ -292,7 +348,7 @@ WantedBy=timers.target
 S
 if [ -n "$DOMAIN" ]; then
   # own file plus one import line, so an existing Caddy setup is left alone
-  install -d /etc/caddy/exo-cbf.d; printf '%s {\n\trequest_body {\n\t\tmax_size 27MB\n\t}\n\treverse_proxy unix/%s\n}\n' "$DOMAIN" "$SOCK" > /etc/caddy/exo-cbf.d/site.caddy
+  install -d /etc/caddy/exo-cbf.d; printf '%s {\n\trequest_body {\n\t\tmax_size 27MB\n\t}\n%s\treverse_proxy unix/%s\n}\n' "$DOMAIN" "$([ -z "$ROOM" ] || printf '\thandle /v1/rooms/* {\n\t\treverse_proxy unix//run/exo-cbf/rooms.sock\n\t}\n ')" "$SOCK" > /etc/caddy/exo-cbf.d/site.caddy
   [ -z "$PANEL" ] || printf '%s {\n\trequest_body {\n\t\tmax_size 16KB\n\t}\n\treverse_proxy unix//run/exo-cbf-panel/http.sock\n}\n' "$PANEL" > /etc/caddy/exo-cbf.d/panel.caddy
   C=/etc/caddy/Caddyfile; touch $C; N=$(mktemp /etc/caddy/.exocbf.XXXXXX); cat $C > "$N"
   if grep -q '^:80 {' $C && grep -q 'root \* /usr/share/caddy' $C; then : > "$N"; fi       # only the untouched default page is replaced
@@ -309,6 +365,7 @@ S
 chmod 755 /usr/local/bin/cbf-admin
 systemctl daemon-reload; systemctl enable -q exo-cbf; systemctl restart exo-cbf; systemctl enable -q --now exo-cbf-marks.timer
 [ -z "$PANEL" ] || { systemctl enable -q exo-cbf-panel; systemctl restart exo-cbf-panel; }; [ -n "$PANEL" ] || ! systemctl is-enabled -q exo-cbf-panel 2>/dev/null || systemctl restart exo-cbf-panel
+[ -z "$ROOM" ] || { systemctl enable -q exo-cbf-rooms; systemctl restart exo-cbf-rooms; }
 [ -z "$VIDEO" ] || { systemctl enable -q exo-cbf-video; systemctl restart exo-cbf-video; }
 [ ! -f /etc/exo-cbf/discord.json ] || { systemctl enable -q exo-cbf-discord; systemctl restart exo-cbf-discord; }
 for _ in $(seq 20); do curl -fsS -m 2 "${HEALTH[@]}" >/dev/null 2>&1 && break; sleep 0.5; done

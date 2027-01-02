@@ -13,14 +13,14 @@ ExoCBF version.dll in server mode; see Validator below.
   cbf_server.py scores [GENERATION [PLAYERID]]   playerscores, or what one of them is made of
   cbf_server.py levels                     list level files     cbf_server.py pin-level LEVELID VERSION HASH
 """
-import base64, collections, contextlib, gzip, hashlib, http.client, ipaddress, json, os, re, resource, secrets, shutil, signal, socket, sqlite3, struct, subprocess, sys, threading, time, unicodedata, zlib
+import base64, collections, contextlib, gzip, hashlib, http.client, ipaddress, json, os, re, resource, secrets, shutil, signal, socket, sqlite3, struct, subprocess, sys, threading, time, unicodedata, uuid, zlib
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 CFG = {k: os.environ.get("CBF_" + k.upper(), v) for k, v in dict(
-    data="/var/lib/exo-cbf", game="/opt/exo-cbf/game", host="127.0.0.1", port="8787", socket="", validator_port="18787", idle_seconds="90", trust_proxy="0", rate="1", max_disk_mb="5120", sim=str(Path(__file__).resolve().parent / "sim"), marks="").items()}
+    data="/var/lib/exo-cbf", game="/opt/exo-cbf/game", host="127.0.0.1", port="8787", socket="", validator_port="18787", idle_seconds="90", trust_proxy="0", rate="1", max_disk_mb="5120", sim=str(Path(__file__).resolve().parent / "sim"), marks="", room=str(Path(__file__).resolve().parent / "room/exoroom"), rooms_data="/var/lib/exo-cbf-rooms", admin_socket="").items()}
 DATA, GAME = Path(CFG["data"]), Path(CFG["game"])
 MAX_LEVEL = 8 << 20; MAX_REPLAY = 16 << 20; MAX_BODY = MAX_LEVEL + MAX_REPLAY + (2 << 20); MAX_TICKS = 60 * 60 * 15; MAX_EVENTS = 200_000; REPLAY_VERSION = 20
 ID = re.compile(r"[A-Za-z0-9_-]{1,64}\Z")
@@ -50,7 +50,7 @@ def setup_db():
     if "user_id" not in has("players"): c.execute("alter table players add column user_id text")
     c.execute("create unique index if not exists players_user on players(user_id)")
     c.execute("insert or ignore into tokens(hash, player, created) select token_hash, id, created from players where length(token_hash)=64")
-    return c
+    setup_adv(c); return c
 @contextlib.contextmanager
 def alone(c):
     """Everything inside happens at once or not at all, and nobody else writes in between, cbf-admin included."""
@@ -66,11 +66,12 @@ class Bad(Exception):
     def __init__(self, msg, code=400): super().__init__(msg); self.code = code
 
 # ---- upload format -----------------------------------------------------------------------------------------------
-def parse_upload(b):
-    """"CBF1" + 4 length-prefixed parts: json, events, replay, level file (may be empty)."""
-    if b[:4] != b"CBF1": raise Bad("this mod version is not supported, please update")
+def parse_upload(b, magic=b"CBF1", count=4, more=0):
+    """"CBF1" + 4 length-prefixed parts: json, events, replay, level file (may be empty). Or "CBFL" + json, level file and perhaps a picture, for advanced levels."""
+    if b[:4] != magic: raise Bad("this mod version is not supported, please update")
     parts, p = [], 4
-    for _ in range(4):
+    for k in range(count + more):
+        if k >= count and p == len(b): break
         if p + 4 > len(b): raise Bad("incomplete upload")
         n = struct.unpack_from("<I", b, p)[0]; p += 4
         if p + n > len(b): raise Bad("incomplete upload")
@@ -342,8 +343,8 @@ def ask_for_video(news, r):
     except (OSError, ValueError, EOFError, zlib.error) as e: print("no video job:", repr(e)[:200], flush=True)      # the run counts anyway
 def storage_used():
     n = 0
-    for d in ("runs", "levels"):
-        for e in os.scandir(DATA / d):
+    for d in ("runs", "levels", "adv"):
+        for e in os.scandir(DATA / d) if (DATA / d).is_dir() else ():
             try: n += e.stat().st_size
             except FileNotFoundError: pass                # just deleted
     return n
@@ -360,12 +361,143 @@ def canonical(c, level, version):
 BOARD = """select r.*, p.name, p.info from runs r join players p on p.id=r.player where r.level=? and r.version=? and r.level_hash=? and r.status='accepted' and p.banned=0"""
 def run_json(r):
     i = json.loads(r["info"])
-    u = dict(id=f"cbf-{r['player']}", displayName=r["name"], clubName=None, **{k: i.get(k) or "default" for k in ("playerIcon", "skin", "gliderSkin", "hookSkin", "trail", "secondaryTrail")}, country=i.get("country", 0))
+    u = dict(id=f"cbf-{r['player']}", displayName=r["name"], clubName="not checked" if r["details"] == '{"by": "nobody"}' else None, **{k: i.get(k) or "default" for k in ("playerIcon", "skin", "gliderSkin", "hookSkin", "trail", "secondaryTrail")}, country=i.get("country", 0))
     return dict(id=r["id"], user=u, levelId=r["level"], levelVersion=r["version"], country=i.get("country", 0), time=r["time"], serverTime=r["time"], lapTimes=[], date=datetime.fromtimestamp(r["created"], timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), platform=1 if r["client"].startswith("android") else 16, **{"global": True})      # NyanStudio.Platform: 1 Android, 16 Steam. The game draws a phone or a computer
 def rank(c, r):
     h = canonical(c, r["level"], r["version"])
     if r["level_hash"] != h: return 0
     return 1 + c.execute(BOARD.replace("r.*, p.name, p.info", "count(*)") + " and (r.time<? or (r.time=? and r.created<?))", (r["level"], r["version"], h, r["time"], r["time"], r["created"])).fetchone()[0]
+
+# ---- advanced levels ------------------------------------------------------------------------------------------------
+# Levels from the mod's advanced editor. They get an id of their own that starts with ADV, so they can never be mistaken for a level of the official servers, whose ids the players' files
+# name. Players get a copy without the contents of server scripts. cbf_rooms.py is the live part.
+ADV = "cbfad000-"; MAX_ADV = 4 << 20; ADV_DAY, ADV_ALL = 10, 100
+def setup_adv(c):
+    c.executescript("""create table if not exists adv(id text not null, version integer not null, player integer not null references players(id), local text not null, name text not null, server integer not null, network integer not null, deleted integer not null default 0, laps integer not null,
+      author_time integer not null, silver integer not null, gold integer not null, nova integer not null, size integer not null, hash text not null, created real not null, primary key(id, version));
+      create index if not exists adv_local on adv(player, local); create table if not exists adv_likes(level text not null, player integer not null, created real not null, primary key(level, player));
+      create table if not exists adv_reports(id integer primary key autoincrement, level text not null, by integer not null, kind text not null, text text not null, created real not null, unique(level, by));""")
+def adv_file(i, v, public=False): return DATA / "adv" / f"{i}-{v}.{'public' if public else 'level'}"
+def exoroom(*a):
+    """The program that reads level files from strangers. It locks itself up before it looks at one."""
+    def few(): resource.setrlimit(resource.RLIMIT_CPU, (10, 11)); resource.setrlimit(resource.RLIMIT_AS, (1 << 30, 1 << 30)); resource.setrlimit(resource.RLIMIT_FSIZE, (64 << 20, 64 << 20)); resource.setrlimit(resource.RLIMIT_NOFILE, (16, 16))
+    try: p = subprocess.run([CFG["room"], *map(str, a)], stdin=subprocess.DEVNULL, capture_output=True, timeout=15, env={}, cwd="/", preexec_fn=few); j = json.loads(p.stdout)
+    except FileNotFoundError: raise Bad("this server does not take advanced levels", 501)
+    except (subprocess.SubprocessError, ValueError): raise Bad("the level could not be read")
+    if p.returncode or "error" in j: raise Bad("the level could not be read: " + str(j.get("error", ""))[:120])
+    return j
+PIC_W, PIC_H, MAX_PIC = 201, 134, 150_000               # the size the game's editor makes
+def picture(b):
+    """A PNG written anew from what may be in one, or None without one. Other players' games read it, so nothing unexpected is passed on."""
+    if not b: return None
+    bad = Bad("the picture of the level can not be read")
+    if len(b) > MAX_PIC or b[:8] != b"\x89PNG\r\n\x1a\n": raise bad
+    p, head, data, out = 8, None, b"", []
+    while p + 12 <= len(b):
+        n = struct.unpack_from(">I", b, p)[0]; t, d = b[p + 4:p + 8], b[p + 8:p + 8 + n]
+        if p + 12 + n > len(b) or zlib.crc32(t + d) != struct.unpack_from(">I", b, p + 8 + n)[0]: raise bad
+        p += 12 + n
+        if t == b"IHDR" and head is None: head = d
+        elif t == b"IDAT": data += d
+        elif t == b"IEND": break
+    if not head or len(head) != 13: raise bad
+    w, h, bits, kind, *rest = struct.unpack(">IIBBBBB", head)
+    if (w, h, bits) != (PIC_W, PIC_H, 8) or kind not in (2, 6) or rest != [0, 0, 0]: raise bad
+    z = zlib.decompressobj(); size = h * (1 + w * (4 if kind == 6 else 3))
+    try: raw = z.decompress(data, size + 1)
+    except zlib.error: raise bad
+    if len(raw) != size or any(raw[i] > 4 for i in range(0, size, size // h)): raise bad
+    chunk = lambda t, d: struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d))
+    return b[:8] + chunk(b"IHDR", head) + chunk(b"IDAT", zlib.compress(raw, 9)) + chunk(b"IEND", b"")
+def pic_file(i, v): return DATA / "adv" / f"{i}-{v}.png"
+def whole(x, most): return x if type(x) is int and 0 <= x <= most else 0
+def adv_upload(h, c, q):
+    p = h.player(c); LIMITS.hit(("adv", p["id"]), 20, 600); IN_USE.enter("uploads", 6)
+    try: b = h.body(MAX_ADV + MAX_PIC + 20000, 120)
+    finally: IN_USE.leave("uploads")
+    js, lf, *pic = parse_upload(b, b"CBFL", 2, 1); pic = picture(pic[0] if pic else b"")
+    if len(js) > 8192 or len(lf) > MAX_ADV: raise Bad(f"the level is too big (at most {MAX_ADV >> 20} MB)", 413)
+    j = obj(js); local = j.get("localId"); name = clean_text(j.get("name"), 64).strip()
+    if not isinstance(local, str) or not ID.match(local): raise Bad("bad level")
+    if not name: raise Bad("the level needs a name")
+    if storage_full(): raise Bad("the server's storage is full, please tell the server owner", 503)
+    old = c.execute("select * from adv where player=? and local=? and deleted=0 order by version desc limit 1", (p["id"], local)).fetchone(); now = time.time()
+    if c.execute("select count(*) from adv where player=? and created>?", (p["id"], now - 86400)).fetchone()[0] >= ADV_DAY: raise Bad(f"you can upload {ADV_DAY} times a day")
+    if not old and c.execute("select count(distinct id) from adv where player=? and deleted=0", (p["id"],)).fetchone()[0] >= ADV_ALL: raise Bad(f"you have {ADV_ALL} levels already, delete one first")
+    i = old["id"] if old else ADV + str(uuid.uuid4())[9:]; v = old["version"] + 1 if old else 1; t = DATA / "adv" / (secrets.token_hex(8) + ".new"); pub = t.with_suffix(".pub")
+    try:
+        t.write_bytes(lf); x = exoroom("info", t); exoroom("public", t, pub, i, v); g = gzip.compress(pub.read_bytes(), 6, mtime=0); pub.write_bytes(g); hsh = hashlib.sha256(g).hexdigest()[:32]
+        with FILES:
+            c.execute("insert into adv(id, version, player, local, name, server, network, laps, author_time, silver, gold, nova, size, hash, created) values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", (i, v, p["id"], local, name, x["server"], x["network"], max(1, whole(x["laps"], 99)), *(whole(x[k], 10**8) for k in ("authorTime", "silverMedalTime", "goldMedalTime")), x["nova"], len(g), hsh, now))
+            t.replace(adv_file(i, v)); pic_file(i, v).write_bytes(pic) if pic else None; pub.replace(adv_file(i, v, True)); level_file(i, v, hsh).write_bytes(g); c.execute("insert or replace into levels(level, version, hash, pinned, first_seen) values(?,?,?,1,?)", (i, v, hsh, now))
+    finally: t.unlink(missing_ok=True); pub.unlink(missing_ok=True)
+    print(f"advanced level {i}-{v} '{name}' by player {p['id']}", flush=True); h.send(200, {"id": i, "version": v, "network": bool(x["network"]), "server": bool(x["server"])})
+ADV_LIST = """select a.*, p.name author, p.info, (select count(*) from adv_likes l where l.level=a.id) likes, (select min(created) from adv b where b.id=a.id) born, (select count(distinct player) from runs r where r.level=a.id) players
+  from adv a join players p on p.id=a.player where a.deleted=0 and p.banned=0 and a.version=(select max(version) from adv b where b.id=a.id and b.deleted=0)"""
+def adv_json(r):
+    i = json.loads(r["info"]); day = lambda t: datetime.fromtimestamp(t, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"); u = dict(id=f"cbf-{r['player']}", displayName=r["author"], clubName=None, country=i.get("country", 0), **{k: i.get(k) or "default" for k in ("playerIcon", "skin", "gliderSkin", "hookSkin", "trail", "secondaryTrail")})
+    return dict(id=r["id"], version=r["version"], name=r["name"], nameSearch=r["name"].lower(), hasThumbnail=pic_file(r["id"], r["version"]).exists(), author=u, creationDate=day(r["born"]), updateDate=day(r["created"]), authorTime=r["author_time"], authorLapTimes=[], silverMedalTime=r["silver"], goldMedalTime=r["gold"], laps=r["laps"], privateLevel=False, likes=r["likes"],
+                likesPerTimeFrame={}, hotScore=0.0, pendingReports=0, locked=False, deleteLocked=False, dailyFeature=False, tags=[], novaLevel=bool(r["nova"]), network=bool(r["network"]))
+PAGE = 20
+def adv_liked(c, p):
+    """What this player likes, in the format of the game's own progress"""
+    day = lambda t: datetime.fromtimestamp(t, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return {"userCustomLevelProgresses": [dict(userId=p["user_id"], levelId=r[0], levelProgress=dict(levelVersionProgresses={}, like=True, likeDate=day(r[1]), rewardedMedalType=0)) for r in c.execute("select level, created from adv_likes l where player=? and exists(select 1 from adv a join players q on q.id=a.player where a.id=l.level and a.deleted=0 and q.banned=0) order by created", (p["id"],))]}
+def adv_list(h, c, q):
+    """sort: new, hot, top, liked, mine; or name=TEXT, author=cbf-N, ids=A,B. In the format of the official level lists."""
+    p = h.player(c, False); w, a = "", []; s = q.get("sort", "new"); down = q.get("dir") != "asc"; per = PAGE
+    if "ids" in q: ids = [x for x in q["ids"].split(",") if ID.match(x)][:100]; w = f" and a.id in ({','.join('?' * len(ids))})"; a = ids; per = 100
+    elif "name" in q: w = " and a.name like ? escape '!'"; a = ["%" + re.sub(r"([!%_])", r"!\1", q["name"][:64]) + "%"]; per = 50
+    elif "author" in q: w = " and a.player=?"; a = [q["author"][4:] if re.fullmatch(r"cbf-\d{1,9}", q["author"]) else -1]; per = 100
+    elif s in ("mine", "liked"):
+        if not p: return h.send(200, {"levels": [], "totalCount": 0, "userCustomLevelProgresses": []})
+        w, a, per = (" and a.player=?" if s == "mine" else " and a.id in (select level from adv_likes where player=?)"), [p["id"]], 100
+    order = {"top": "likes", "hot": "(likes + 0.3 * players + 1) / pow((? - born) / 86400.0 + 2, 1.2)"}.get(s, "born"); t = [time.time()] if s == "hot" else []; n = int(q["page"]) if re.fullmatch(r"\d{1,5}", q.get("page", "")) else 0
+    rows = c.execute(f"{ADV_LIST}{w} order by {order} {'desc' if down else 'asc'}, a.id limit ? offset ?", (*a, *t, per, n * per)).fetchall(); h.send(200, {"levels": [adv_json(r) for r in rows], "totalCount": c.execute(f"select count(*) from ({ADV_LIST}{w})", a).fetchone()[0], **(adv_liked(c, p) if s == "liked" and p else {})})
+def adv_row(c, i): return c.execute("select * from adv where id=? and deleted=0 order by version desc limit 1", (i,)).fetchone() if isinstance(i, str) and i.startswith(ADV) and ID.match(i) else None
+def adv_data(h, c, q):
+    i, v = level_args(q); f = adv_file(i, v, True)
+    if not c.execute("select 1 from adv a join players p on p.id=a.player where a.id=? and a.version=? and a.deleted=0 and p.banned=0", (i, v)).fetchone() or not f.exists(): raise Bad("level not found", 404)
+    h.send(200, f.read_bytes(), "application/octet-stream")
+def adv_picture(h, c, q):
+    i, v = level_args(q); f = pic_file(i, v)
+    if not c.execute("select 1 from adv a join players p on p.id=a.player where a.id=? and a.version=? and a.deleted=0 and p.banned=0", (i, v)).fetchone() or not f.exists(): raise Bad("no picture", 404)
+    h.send(200, f.read_bytes(), "image/png")
+def adv_remove(c, i):
+    c.execute("update adv set deleted=1 where id=?", (i,)); c.execute("delete from adv_reports where level=?", (i,))
+    for f in (DATA / "adv").glob(i + "-*"): f.unlink(missing_ok=True)
+def adv_act(h, c, q):
+    """like, report or delete"""
+    p = h.player(c); LIMITS.hit(("adv act", p["id"]), 60, 60); j = obj(h.body(4096)); r = adv_row(c, j.get("id"))
+    if not r: raise Bad("level not found", 404)
+    w = j.get("do")
+    if w == "like": c.execute("insert or ignore into adv_likes values(?,?,?)", (r["id"], p["id"], time.time())) if j.get("like") is True else c.execute("delete from adv_likes where level=? and player=?", (r["id"], p["id"]))
+    elif w == "report": LIMITS.hit(("adv report", p["id"]), 10, 3600); c.execute("insert or replace into adv_reports(level, by, kind, text, created) values(?,?,?,?,?)", (r["id"], p["id"], clean_text(str(j.get("kind", "")), 40), clean_text(j.get("text"), 500), time.time()))
+    elif w == "delete":
+        if r["player"] != p["id"]: raise Bad("this is not your level", 403)
+        adv_remove(c, r["id"])
+    else: raise Bad("bad request")
+    h.send(200, {"ok": True})
+# The panel's way to change something. Only on a socket of its own, which the proxy can not reach
+def rooms_db(): c = sqlite3.connect(Path(CFG["rooms_data"]) / "saves.sqlite", timeout=10, isolation_level=None); c.row_factory = sqlite3.Row; return c
+def admin_act(c, j):
+    w, i = j.get("do"), j.get("level"); n = j.get("player")
+    if w == "delete level": adv_remove(c, i) if adv_row(c, i) else None
+    elif w == "delete picture" and isinstance(i, str) and adv_row(c, i): [f.unlink(missing_ok=True) for f in (DATA / "adv").glob(i + "-*.png")]
+    elif w in ("ban", "unban") and type(n) is int: c.execute("update players set banned=? where id=?", (w == "ban", n))
+    elif w == "dismiss" and isinstance(i, str): c.execute("delete from adv_reports where level=?", (i,))
+    elif w in ("limits", "clear save", "dismiss text", "word", "no word"):
+        r = rooms_db()
+        try:
+            kb = lambda x: x if type(x) is int and 0 <= x <= 10**9 else None
+            if w == "limits" and adv_row(c, i): r.execute("insert or replace into limits values(?,?,?)", (i, kb(j.get("player_kb")), kb(j.get("level_kb"))))
+            elif w == "clear save" and isinstance(i, str): r.execute("delete from saves where level=?", (i,))
+            elif w == "dismiss text" and type(j.get("report")) is int: r.execute("delete from reports where id=?", (j["report"],))
+            elif w in ("word", "no word"): x = re.sub(r"[^\w]", "", str(j.get("word", "")).lower())[:40]; r.execute("insert or ignore into words values(?)" if w == "word" else "delete from words where word=?", (x,)) if x else None
+            else: raise Bad("bad request")
+        finally: r.close()
+    else: raise Bad("bad request")
+    print("panel:", json.dumps(j)[:300], flush=True)
 
 # ---- playerscore -----------------------------------------------------------------------------------------------------
 # The formula of ExoStats (https://exostats.nl/rank/playerscore, made by the player God), for each generation of official levels on its own. A level gives
@@ -558,7 +690,7 @@ def tie(c, p, uid):
     return c.execute("select user_id from players where id=?", (p["id"],)).fetchone()[0] == uid
 def merge(c, old, new):
     """Everything of the account "old" goes to "new". Returns the levels that may have two runs of the same player now."""
-    c.execute("update runs set player=? where player=?", (new, old)); c.execute("update tokens set player=? where player=?", (new, old)); c.execute("update requests set old=null where old=?", (old,)); c.execute("delete from players where id=?", (old,))
+    c.execute("update runs set player=? where player=?", (new, old)); c.execute("update tokens set player=? where player=?", (new, old)); c.execute("update requests set old=null where old=?", (old,)); c.execute("update adv set player=? where player=?", (new, old)); c.execute("update or ignore adv_likes set player=? where player=?", (new, old)); c.execute("delete from adv_likes where player=?", (old,)); c.execute("delete from players where id=?", (old,))
     return c.execute("select * from runs where player=? and status='accepted' group by level, version, level_hash having count(*)>1", (new,)).fetchall()
 def register(h, c, q):
     """Gives a device its token. The body names the user of the game, and has the device's ticket if it waits for the owner. A token in the header is one the device already has, from before 1.5.7."""
@@ -631,7 +763,10 @@ def take(h, c, p, b):
     if c.execute("select count(*) from runs where status in ('queued','running')").fetchone()[0] > 200: raise Bad("the server is busy, try again later", 503)
     if c.execute("select count(*) from runs where player=? and status in ('queued','running')", (p["id"],)).fetchone()[0] >= 10: raise Bad("your earlier runs are still being checked", 429)
     if storage_full(): print("storage limit reached, run refused (CBF_MAX_DISK_MB)", flush=True); raise Bad("the server's storage is full, please tell the server owner", 503)
-    lh = hashlib.sha256(lf).hexdigest()[:32] if lf else "none"
+    lh = hashlib.sha256(lf).hexdigest()[:32] if lf else "none"; a = None
+    if level.startswith(ADV):
+        a = c.execute("select * from adv where id=? and version=? and deleted=0", (level, ver)).fetchone()
+        if not a or a["hash"] != lh: raise Bad("this is not the current version of the level, download it again")
     name, info = clean_info(j); c.execute("update players set name=?, info=? where id=?", (name, info, p["id"])); rep = gzip.compress(rep, 6)
     with FILES:                                          # one at a time; the worker deletes level files nobody uses
         if c.execute("select 1 from runs where id=?", (rid,)).fetchone(): raise Bad("this run is already being uploaded", 429)
@@ -639,6 +774,8 @@ def take(h, c, p, b):
         run_file(rid, ".events").write_bytes(ev); run_file(rid, ".replay.gz").write_bytes(rep)
         c.execute("insert or ignore into levels(level, version, hash, first_seen) values(?,?,?,?)", (level, ver, lh, time.time()))
         c.execute("insert into runs(id, player, level, version, claimed, status, level_hash, events_hash, ticks, inputs, created, client, level_name) values(?,?,?,?,?,'queued',?,?,?,?,?,?,?)", (rid, p["id"], level, ver, ms, lh, eh, ticks, inputs, time.time(), VALIDATOR.builds[j["gameHash"]] + " " + v[0], clean_text(j.get("levelName"), 48)))
+    if a and a["network"]:                               # the run depends on other players, so it can not be replayed: it counts as it is, and the leaderboard says so
+        c.execute("update runs set status='accepted', time=claimed, details='{\"by\": \"nobody\"}' where id=?", (rid,)); WORKER.keep_best(c, c.execute("select * from runs where id=?", (rid,)).fetchone()); return h.send(200, status_json(c, c.execute("select * from runs where id=?", (rid,)).fetchone()))
     WORKER.wake.set(); h.send(200, {"runId": rid, "status": "queued"})
 
 def run_status(h, c, q):
@@ -678,18 +815,30 @@ def get_replay(h, c, q):
     if not f or not c.execute("select 1 from runs r join players p on p.id=r.player where r.id=? and r.status='accepted' and p.banned=0", (i,)).fetchone() or not f.exists(): raise Bad("replay not found", 404)
     h.send(200, f.read_bytes(), "application/octet-stream")
 def health(h, c, q): h.send(200, {"ok": True, "gameHash": VALIDATOR.game_hash, "queued": c.execute("select count(*) from runs where status in ('queued','running')").fetchone()[0], "engineRunning": VALIDATOR.alive()})
-ROUTES = {("POST", "/v1/register"): register, ("POST", "/v1/runs"): submit, ("GET", "/v1/runs"): run_status, ("GET", "/v1/leaderboard"): board, ("GET", "/v1/me"): me, ("GET", "/v1/scores"): score_board, ("GET", "/v1/replay"): get_replay, ("GET", "/healthz"): health}
+class AdminHandler(Handler):
+    """For the panel. It can only be reached through a folder that belongs to this service's user."""
+    def handle_any(self, method):
+        self.close_connection = True; self.length = 0; c = None
+        try:
+            if method != "POST" or not 0 < int(self.headers.get("Content-Length", "0")) <= 4096: raise Bad("bad request")
+            self.length = int(self.headers["Content-Length"]); j = obj(self.body(4096)); c = db(); admin_act(c, j); self.send(200, {"ok": True})
+        except (Bad, ValueError) as e: self.fail(getattr(e, "code", 400), str(e))
+        except Exception as e: print("admin error:", repr(e)[:300], flush=True); self.fail(500, "server error")
+        finally:
+            if c: c.close()
+ROUTES = {("POST", "/v1/register"): register, ("POST", "/v1/runs"): submit, ("GET", "/v1/runs"): run_status, ("GET", "/v1/leaderboard"): board, ("GET", "/v1/me"): me, ("GET", "/v1/scores"): score_board, ("POST", "/v1/levels"): adv_upload, ("GET", "/v1/levels"): adv_list, ("GET", "/v1/levels/data"): adv_data, ("GET", "/v1/levels/picture"): adv_picture, ("POST", "/v1/levels/act"): adv_act, ("GET", "/v1/replay"): get_replay, ("GET", "/healthz"): health}
 LIMITS = Limits(); STATS = Stats(); IN_USE = InUse(); FILES = threading.Lock(); STOPPING = threading.Event(); VALIDATOR = WORKER = None
 
 def serve():
     global VALIDATOR, WORKER
-    for d in ("runs", "levels", "jobs"): (DATA / d).mkdir(parents=True, exist_ok=True)
+    for d in ("runs", "levels", "jobs", "adv"): (DATA / d).mkdir(parents=True, exist_ok=True)
     setup_db().close()
     VALIDATOR = Validator(); WORKER = Worker(VALIDATOR); WORKER.start(); threading.Thread(target=STATS.loop, daemon=True).start()
     s = SocketServer(CFG["socket"], Handler) if CFG["socket"] else Server((CFG["host"], int(CFG["port"])), Handler)
     def bye(*_): STOPPING.set(); threading.Thread(target=s.shutdown).start()
     signal.signal(signal.SIGTERM, bye); signal.signal(signal.SIGINT, bye)
     print(f"ExoCBF server on {CFG['socket'] or CFG['host'] + ':' + CFG['port']}, game {VALIDATOR.game_hash[:12]}", flush=True)
+    if CFG["admin_socket"]: threading.Thread(target=SocketServer(CFG["admin_socket"], AdminHandler).serve_forever, daemon=True).start()
     try: s.serve_forever()
     finally: VALIDATOR.stop()
 

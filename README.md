@@ -18,6 +18,7 @@ about 2.1 ms apart.
 
 - Hooks, water and fans work too, because the game's own physics code runs in smaller parts.
 - CBF runs have their own leaderboard. The mod never sends them to the official servers.
+- A CBF playerscore for each generation of official levels: main menu, Leaderboard, then choose "CBF playerscore" in the list.
 - A server plays each run again in a real copy of the game before you get a rank.
 - You switch it on and off in the game: with **F8**, or in the settings on a phone.
 
@@ -104,6 +105,10 @@ You see this message the first time you reach the main menu.
 <td><b>Beat your best</b> and your run is in the CBF leaderboard at once, marked "checking". Moments later the server has checked it and you see your rank. Slower runs are not sent.</td>
 <td><b>Cheated runs</b> are refused, with the reason. This one copied another player's inputs.</td>
 </tr>
+<tr>
+<td><img src="docs/screenshots/playerscore.png" alt="Leaderboard window of the main menu. CBF playerscore is chosen in the list, below it a list of players with their scores for generation 1"></td>
+<td><b>CBF playerscore</b> in the main menu: open Leaderboard and choose it in the list. The arrows change the generation. <i>(Sample players)</i></td>
+</tr>
 </table>
 
 ## How it works
@@ -188,6 +193,7 @@ The server needs almost no memory while idle. A replay uses about 0.6 GB and the
 | `cbf-admin runs` | list runs |
 | `cbf-admin delete-run ID` | remove a run |
 | `cbf-admin players` | list players with their user ids |
+| `cbf-admin scores` / `scores GENERATION PLAYER` | playerscores, or what one of them is made of |
 | `cbf-admin ban ID` / `unban ID` | block or allow a player |
 | `cbf-admin requests` | list devices that want to use an account another device made |
 | `cbf-admin allow CODE` / `deny CODE` | answer such a request |
@@ -218,6 +224,10 @@ To post runs on Discord, create `/etc/exo-cbf/discord.json` with two webhooks an
 Every run that reaches the top 10 of its level is posted: levels of generation 1 to 3 to the first webhook, all others to the second.
 The tracker is a service of its own (`exo-cbf-discord`), because the server has no internet access.
 
+The playerscore needs the records and the times of place 150 of the normal leaderboard. They come with the server, and once a day
+`exo-cbf-marks` reads some of them again from [ExoStats](https://exostats.nl), 16 pages a day. Without it the old times stay in use:
+`sudo systemctl disable --now exo-cbf-marks.timer`
+
 First places come with a video of up to 15 seconds. Another service (`exo-cbf-video`) films the run in the game's own replay viewer,
 without a graphics card. The video is deleted as soon as it was sent. This needs about 2 GB of disk space, and 1.5 to 2.5 GB of memory for up to a
 minute per video. `--no-video` switches it off.
@@ -244,6 +254,18 @@ Not for CBF runs, and no achievements either. Turn CBF off for those.
 <details>
 <summary><b>Why is my CBF time lower than my normal time?</b></summary><br>
 CBF counts the exact moment you touch the flag. The normal game shows about 14 to 27 ms more for the same run. The two leaderboards are separate, so this is the same for everyone on the CBF one.
+</details>
+
+<details>
+<summary><b>How is the CBF playerscore calculated?</b></summary><br>
+
+With the formula of [ExoStats](https://exostats.nl/rank/playerscore), for each generation on its own. Every official level gives
+
+`1000 - 62.5 * (your time - record) / (time of place 150 - record)`
+
+points, but never less than 0. The record is the fastest time on the CBF or the normal leaderboard. Place 150 is the one of the normal leaderboard, because CBF does not have that many players yet. Two things differ from ExoStats: times of the normal leaderboard count as 20 ms faster, because the normal game shows about that much more for the same run, and place 150 counts as at least 17 ms (one game step) behind the record. On some old levels 150 players share the record, and without that a single millisecond would cost all points.
+
+Your score can go down without you playing, when somebody sets a new record.
 </details>
 
 <details>

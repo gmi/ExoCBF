@@ -30,7 +30,7 @@ id $U >/dev/null 2>&1 || useradd --system --home-dir $DATA --shell /usr/sbin/nol
 systemctl stop exo-cbf 2>/dev/null || true
 install -d -m 755 $APP; install -d -m 700 -o $U -g $U $DATA
 if [ -n "$GAME" ] && [ "$(readlink -f "$GAME")" != "$(readlink -f $APP/game 2>/dev/null)" ]; then rm -rf $APP/game.new; cp -r "$GAME" $APP/game.new; rm -rf $APP/game; mv $APP/game.new $APP/game; fi
-install -m 644 cbf_server.py cbf_panel.py panel.html cbf_discord.py cbf_video.py discord.png builds.txt $APP/; rm -rf $APP/video; [ ! -d video ] || cp -r video $APP/video; rm -rf $APP/sim; [ ! -d sim ] || { install -d $APP/sim; install -m 755 sim/sim-* $APP/sim/; install -m 644 sim/GAME $APP/sim/; }      # checks most runs without the game
+install -m 644 cbf_server.py cbf_panel.py panel.html cbf_discord.py cbf_video.py cbf_marks.py marks.json discord.png builds.txt $APP/; rm -rf $APP/video; [ ! -d video ] || cp -r video $APP/video; rm -rf $APP/sim; [ ! -d sim ] || { install -d $APP/sim; install -m 755 sim/sim-* $APP/sim/; install -m 644 sim/GAME $APP/sim/; }      # checks most runs without the game
 install -m 644 version.dll $APP/game/version.dll; rm -f $APP/game/cbf.ini $APP/game/cbf_runs.txt
 chown -R root:root $APP; chmod -R u=rwX,go=rX $APP; : > $APP/game/cbf.log; chown $U $APP/game/cbf.log
 SOCK=/run/exo-cbf/http.sock HEALTH=(http://127.0.0.1:$PORT/healthz)
@@ -46,7 +46,7 @@ Description=ExoCBF server (Exoracer click between frames leaderboard)
 After=network.target
 [Service]
 User=$U
-Environment=CBF_DATA=$DATA CBF_GAME=$APP/game $LISTEN
+Environment=CBF_DATA=$DATA CBF_GAME=$APP/game CBF_MARKS=/var/lib/exo-cbf-marks/marks.json $LISTEN
 ExecStart=/usr/bin/python3 -u $APP/cbf_server.py serve
 Restart=always
 RestartSec=3
@@ -236,6 +236,60 @@ UMask=0077
 WantedBy=multi-user.target
 S
 fi
+# the playerscore needs the times of the normal leaderboard. Its own process, because it needs the internet and the server must not have it
+cat > /etc/systemd/system/exo-cbf-marks.service <<S
+[Unit]
+Description=ExoCBF playerscore times (reads records and place 150 of the official levels from exostats.nl)
+After=network-online.target
+Wants=network-online.target
+[Service]
+Type=oneshot
+User=$U
+StateDirectory=exo-cbf-marks
+StateDirectoryMode=0700
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/usr/bin/python3 -u $APP/cbf_marks.py /var/lib/exo-cbf-marks/marks.json
+TimeoutStartSec=30min
+MemoryMax=150M
+TasksMax=20
+CPUWeight=20
+Nice=10
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+InaccessiblePaths=$DATA
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+SystemCallErrorNumber=EPERM
+CapabilityBoundingSet=
+UMask=0077
+S
+cat > /etc/systemd/system/exo-cbf-marks.timer <<S
+[Unit]
+Description=ExoCBF playerscore times, once a day
+[Timer]
+OnCalendar=daily
+RandomizedDelaySec=6h
+Persistent=true
+[Install]
+WantedBy=timers.target
+S
 if [ -n "$DOMAIN" ]; then
   # own file plus one import line, so an existing Caddy setup is left alone
   install -d /etc/caddy/exo-cbf.d; printf '%s {\n\trequest_body {\n\t\tmax_size 27MB\n\t}\n\treverse_proxy unix/%s\n}\n' "$DOMAIN" "$SOCK" > /etc/caddy/exo-cbf.d/site.caddy
@@ -249,11 +303,11 @@ if [ -n "$DOMAIN" ]; then
 fi
 cat > /usr/local/bin/cbf-admin <<S
 #!/bin/sh
-# e.g. cbf-admin runs | players | delete-run ID | ban ID | requests | allow CODE | deny CODE | logout ID
-exec runuser -u $U -- env CBF_DATA=$DATA CBF_GAME=$APP/game python3 $APP/cbf_server.py "\$@"
+# e.g. cbf-admin runs | players | scores | delete-run ID | ban ID | requests | allow CODE | deny CODE | logout ID
+exec runuser -u $U -- env CBF_DATA=$DATA CBF_GAME=$APP/game CBF_MARKS=/var/lib/exo-cbf-marks/marks.json python3 $APP/cbf_server.py "\$@"
 S
 chmod 755 /usr/local/bin/cbf-admin
-systemctl daemon-reload; systemctl enable -q exo-cbf; systemctl restart exo-cbf
+systemctl daemon-reload; systemctl enable -q exo-cbf; systemctl restart exo-cbf; systemctl enable -q --now exo-cbf-marks.timer
 [ -z "$PANEL" ] || { systemctl enable -q exo-cbf-panel; systemctl restart exo-cbf-panel; }; [ -n "$PANEL" ] || ! systemctl is-enabled -q exo-cbf-panel 2>/dev/null || systemctl restart exo-cbf-panel
 [ -z "$VIDEO" ] || { systemctl enable -q exo-cbf-video; systemctl restart exo-cbf-video; }
 [ ! -f /etc/exo-cbf/discord.json ] || { systemctl enable -q exo-cbf-discord; systemctl restart exo-cbf-discord; }

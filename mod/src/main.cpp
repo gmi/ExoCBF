@@ -24,7 +24,7 @@
 #include <thread>
 
 #ifndef MOD_VERSION
-#define MOD_VERSION "1.6.0"
+#define MOD_VERSION "1.7.0"
 #endif
 #ifdef _WIN32
 #define SYSTEM "windows"
@@ -546,6 +546,8 @@ static bool showAlert(const std::string& head, const std::string& detail, std::i
     il2::setRef(b, il2::off(bc, "callback"), a); il2::setRef(b, il2::off(bc, "key"), nullptr); il2::setRef(b, il2::off(bc, "text"), il2::str(c.text)); put(b); }
   void* a[] = {il2::str(head), il2::str(detail), list}; bool threw = false; il2::invoke(C.alertOpen, alert, a, &threw); alerts++; return !threw;
 }
+static bool hook(MI, void*, void**, const char*);
+#include "score.inc"
 static bool showIntro() {
   std::string key = "F" + std::to_string(cfg.hotkey);
   // the headline text is white, the detail text a dim purple: the instructions belong in the first one
@@ -860,6 +862,7 @@ static bool setup() {
   if (!il2::missing.empty()) { logf("methods missing: %s", il2::missing.c_str()); ok = false; }
   if (!ok) { plat::hookRemoveAll(); return false; }
   if (!sv.on && !(autorun::ready = autorun::setup())) { logf("autoruns play without CBF, missing: %s", il2::missing.c_str()); il2::missing.clear(); }      // the rest works without it
+  if (!sv.on && !(score::ready = score::setup())) { logf("no playerscore in the leaderboard window, missing: %s", il2::missing.c_str()); il2::missing.clear(); }
 #ifdef CBF_SELFTEST
   if (!plat::env("EXO_CBF_BARE").empty()) {                    // measurement run: nothing of the mod is active except the frame pump
     auto on = [](MI m) { plat::hookEnable(m->methodPointer); }; on(mm(es, "Update", 0)); on(mm(st, "Awake", 0)); if (plat::env("EXO_CBF_BARE") != "nostart") on(mm(sc, "StartGame", 0)); logf("BARE run"); return true; }

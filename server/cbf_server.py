@@ -10,6 +10,7 @@ ExoCBF version.dll in server mode; see Validator below.
   cbf_server.py requests                   devices that want to use an account that another device made
   cbf_server.py allow|deny CODE            answer such a request
   cbf_server.py logout PLAYERID            no device can use this account any more, until it is allowed again
+  cbf_server.py scores [GENERATION [PLAYERID]]   playerscores, or what one of them is made of
   cbf_server.py levels                     list level files     cbf_server.py pin-level LEVELID VERSION HASH
 """
 import base64, collections, contextlib, gzip, hashlib, http.client, ipaddress, json, os, re, resource, secrets, shutil, signal, socket, sqlite3, struct, subprocess, sys, threading, time, unicodedata, zlib
@@ -19,7 +20,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 CFG = {k: os.environ.get("CBF_" + k.upper(), v) for k, v in dict(
-    data="/var/lib/exo-cbf", game="/opt/exo-cbf/game", host="127.0.0.1", port="8787", socket="", validator_port="18787", idle_seconds="90", trust_proxy="0", rate="1", max_disk_mb="5120", sim=str(Path(__file__).resolve().parent / "sim")).items()}
+    data="/var/lib/exo-cbf", game="/opt/exo-cbf/game", host="127.0.0.1", port="8787", socket="", validator_port="18787", idle_seconds="90", trust_proxy="0", rate="1", max_disk_mb="5120", sim=str(Path(__file__).resolve().parent / "sim"), marks="").items()}
 DATA, GAME = Path(CFG["data"]), Path(CFG["game"])
 MAX_LEVEL = 8 << 20; MAX_REPLAY = 16 << 20; MAX_BODY = MAX_LEVEL + MAX_REPLAY + (2 << 20); MAX_TICKS = 60 * 60 * 15; MAX_EVENTS = 200_000; REPLAY_VERSION = 20
 ID = re.compile(r"[A-Za-z0-9_-]{1,64}\Z")
@@ -366,6 +367,42 @@ def rank(c, r):
     if r["level_hash"] != h: return 0
     return 1 + c.execute(BOARD.replace("r.*, p.name, p.info", "count(*)") + " and (r.time<? or (r.time=? and r.created<?))", (r["level"], r["version"], h, r["time"], r["time"], r["created"])).fetchone()[0]
 
+# ---- playerscore -----------------------------------------------------------------------------------------------------
+# The formula of ExoStats (https://exostats.nl/rank/playerscore, made by the player God), for each generation of official levels on its own. A level gives
+#   1000 - 62.5 * (time - record) / (time of place 150 - record), never less than 0
+# so the record is 1000, place 150 is 937.5, and 16 times as far from the record as place 150 is 0. Place 150 is the one of the normal leaderboard, because CBF has too few
+# players for one. The record is the fastest time on either leaderboard. Two things are different:
+# - The normal game shows more milliseconds for the same run, because it does not look for the exact moment the flag is touched: 20.5 on average, 10 to 27, in the 85
+#   runs this was measured with. So the times of the normal leaderboard count as that much faster.
+# - On some old levels 150 players share the record. There the formula would give nothing for a single millisecond, so place 150 counts as at least one 60 Hz step behind.
+NORMAL_SHOWS_MORE, MIN_GAP = 20, 17
+TIERS = (("SS", -4.6), ("S+", -1.1), ("S", .6), ("A+", 1.9), ("A", 3), ("B+", 4.1), ("B", 4.95), ("C+", 5.8), ("C", 6.9), ("D+", 8.32), ("D", 9.14), ("E+", 9.453), ("E", 9.5795))
+MARKS = {}
+def marks():
+    """level -> version, gen, name, wr, t150. From cbf_marks.py, which keeps its own newer copy, else the list that came with the server."""
+    for f in (CFG["marks"], Path(__file__).with_name("marks.json")):
+        try:
+            if not f: continue
+            k = (str(f), os.stat(f).st_mtime_ns)
+            if MARKS.get("key") != k: MARKS.update(levels=json.loads(Path(f).read_text())["levels"], key=k)
+            return MARKS["levels"]
+        except FileNotFoundError: pass                # cbf_marks.py has not run yet
+        except (OSError, ValueError, KeyError) as e: print("marks:", repr(e)[:200], flush=True)
+    return {}
+def level_score(t, record, t150): return max(0.0, min(1000.0, 1000 - 62.5 * (t - record) / max(t150 - record, MIN_GAP)))
+def tier(score, levels): return next((n for n, a in TIERS if score >= (1000 - 20 * 1.5 ** a) * levels), "F")
+def scores(c, gen):
+    """All players with a run on a level of this generation, best first."""
+    m = {k: v for k, v in marks().items() if v["gen"] == gen}; out = {}
+    for l, x in m.items():
+        rows = c.execute(BOARD + " order by r.time, r.created", (l, x["version"], canonical(c, l, x["version"]))).fetchall(); record = min([x["wr"] - NORMAL_SHOWS_MORE] + [r["time"] for r in rows[:1]])
+        for r in rows:
+            p = out.setdefault(r["player"], dict(player=r["player"], name=r["name"], info=r["info"], score=0.0, firsts=0, parts={}))
+            if l in p["parts"]: continue                  # for a moment, while a faster run takes the place of the old one
+            s = level_score(r["time"], record, x["t150"] - NORMAL_SHOWS_MORE)
+            p["score"] += s; p["firsts"] += r["time"] == rows[0]["time"]; p["parts"][l] = (r["time"], record, s)
+    for p in out.values(): p.update(tier=tier(p["score"], len(m)), levels=len(m))
+    return sorted(out.values(), key=lambda p: (-p["score"], p["player"]))
 # ---- HTTP ------------------------------------------------------------------------------------------------------------
 class Stats:
     """Numbers for the panel (cbf_panel.py): counts per hour, refused requests by reason, errors. No addresses are kept. Written to stats.json, which
@@ -617,12 +654,23 @@ def me(h, c, q):
     level, ver = level_args(q); p = h.player(c, False)
     r = c.execute(BOARD + " and r.player=? order by r.time limit 1", (level, ver, canonical(c, level, ver), p["id"])).fetchone() if p else None
     h.send(200, {"run": run_json(r) if r else None, "position": rank(c, r) - 1 if r else -2})
+def score_board(h, c, q):
+    """In the format of the game's own ranked leaderboard, so the game can read and show it. Without a generation: the one the player has most levels in, else the one most runs are in."""
+    p = h.player(c, False); G = sorted({x["gen"] for x in marks().values()}); g = q.get("generation"); all_ = {}
+    if g is not None and g not in map(str, G): raise Bad("no such generation", 404)
+    if g is None:
+        all_ = {x: scores(c, x) for x in G}; played = lambda x, me: sum(len(r["parts"]) for r in all_[x] if not me or p and r["player"] == p["id"])
+        if not G: raise Bad("no levels give a playerscore", 404)
+        g = max(G, key=lambda x: (played(x, True), played(x, False), -x))
+    g = int(g); rows = all_.get(g) or scores(c, g); i = next((i for i, r in enumerate(rows) if p and r["player"] == p["id"]), -1)
+    def user(r): u = json.loads(r["info"]); return dict(id=f"cbf-{r['player']}", displayName=r["name"], clubName=f"{r['tier']}, {len(r['parts'])}/{r['levels']} levels", country=u.get("country", 0), playerIcon=u.get("playerIcon") or "default", skin=u.get("skin") or "default", speedPoints=round(r["score"], 3))
+    h.send(200, {"generation": g, "generations": len(G), "score": round(rows[i]["score"], 3) if i >= 0 else 0, "position": i, "leaderboard": {"users": [user(r) for r in rows[:200]]}})
 def get_replay(h, c, q):
     i = q.get("runId", ""); f = run_file(i, ".replay.gz") if ID.match(i) else None
     if not f or not c.execute("select 1 from runs r join players p on p.id=r.player where r.id=? and r.status='accepted' and p.banned=0", (i,)).fetchone() or not f.exists(): raise Bad("replay not found", 404)
     h.send(200, f.read_bytes(), "application/octet-stream")
 def health(h, c, q): h.send(200, {"ok": True, "gameHash": VALIDATOR.game_hash, "queued": c.execute("select count(*) from runs where status in ('queued','running')").fetchone()[0], "engineRunning": VALIDATOR.alive()})
-ROUTES = {("POST", "/v1/register"): register, ("POST", "/v1/runs"): submit, ("GET", "/v1/runs"): run_status, ("GET", "/v1/leaderboard"): board, ("GET", "/v1/me"): me, ("GET", "/v1/replay"): get_replay, ("GET", "/healthz"): health}
+ROUTES = {("POST", "/v1/register"): register, ("POST", "/v1/runs"): submit, ("GET", "/v1/runs"): run_status, ("GET", "/v1/leaderboard"): board, ("GET", "/v1/me"): me, ("GET", "/v1/scores"): score_board, ("GET", "/v1/replay"): get_replay, ("GET", "/healthz"): health}
 LIMITS = Limits(); STATS = Stats(); IN_USE = InUse(); FILES = threading.Lock(); STOPPING = threading.Event(); VALIDATOR = WORKER = None
 
 def serve():
@@ -656,6 +704,13 @@ def admin(a):
         with alone(c): n = c.execute("update players set token_hash='logged out '||id where id=?", (a[1],)).rowcount; c.execute("delete from tokens where player=?", (a[1],))
         print("done" if n else "no such player")
     elif a[0] == "levels": show("select l.level, l.version, l.hash, case l.pinned when 1 then 'PINNED' else '' end, (select count(distinct player) from runs r where r.level=l.level and r.version=l.version and r.level_hash=l.hash)||' players' from levels l")
+    elif a[0] == "scores" and all(x.isdigit() for x in a[1:]):
+        m = marks()
+        for g in [int(a[1])] if len(a) > 1 else sorted({x["gen"] for x in m.values()}):
+            rows = scores(c, g)
+            if len(a) < 3: print(f"Generation {g}"); [print(f"{i + 1:3}. {p['score']:10.3f}  {p['tier']:2}  {len(p['parts']):2}/{p['levels']} levels  {p['firsts']:2} first  {p['name']}") for i, p in enumerate(rows)]; continue
+            for p in rows:
+                if p["player"] == int(a[2]): print(f"{p['name']}  {p['score']:.3f}  {p['tier']}"); [print(f"  {m[l]['name']:10} {t / 1000:8.3f}  record {w / 1000:7.3f}  {s:8.3f}") for l, (t, w, s) in p["parts"].items()]
     elif a[0] == "delete-run" and len(a) == 2:
         n = c.execute("delete from runs where id=?", (a[1],)).rowcount
         if n: [run_file(a[1], s).unlink(missing_ok=True) for s in (".replay.gz", ".events")]
